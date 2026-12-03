@@ -18,7 +18,7 @@ docker compose up -d --build
 Eso es todo: al arrancar, el contenedor corre solo `migrate`, carga los personajes (`poblar_personajes.py`) y levanta el servidor. Entra a **http://localhost:8000**.
 
 - La base de datos (PostgreSQL) solo se usa dentro de Docker, así no choca con un PostgreSQL que ya tengas instalado.
-- Si quieres correrlo sin Docker: instala `requirements.txt`, ten un PostgreSQL local con usuario `alumno` / clave `ldp` (o define `DATABASE_URL`) y corre `python manage.py migrate`, `python poblar_personajes.py` y `python manage.py runserver`.
+- Si quieres correrlo sin Docker: instala `requirements.txt`, ten un PostgreSQL local con usuario `alumno` / clave `ldp` (o define `DATABASE_URL`) y corre `python manage.py migrate`, `python poblar_personajes.py` y `python manage.py runserver`. En macOS sin Docker se necesita macOS 15 o superior (por OpenCV); con Docker funciona en cualquier Mac, Intel o Apple Silicon.
 
 ## Cómo se juega
 
