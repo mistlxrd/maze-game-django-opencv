@@ -1,0 +1,35 @@
+{% load static %}
+<!doctype html>
+<html lang="es">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Purple Adventure – Capítulo {{ capitulo_num }}</title>
+    <link rel="stylesheet" href="{% static 'css/style.css' %}?v=3">
+</head>
+<body>
+<div class="pa-screen">
+    <div class="hero-box" style="max-width: 620px; padding: 40px 28px; background: rgba(12,7,22,0.88); border: 2px solid var(--border-dim);">
+        <h1 class="pa-title">Capítulo {{ capitulo_num }}</h1>
+        <p class="pa-subtitle" style="margin-bottom: 28px;">
+            Próximamente… F sigue atrapado bajo el efecto de la iantinopsia.
+        </p>
+        <div class="pa-actions">
+            <a href="{% url 'completar_capitulo' capitulo_num %}" class="pa-btn">Siguiente laberinto</a>
+            <button type="button" class="pa-btn pa-btn-sec" id="btn-reset">Reiniciar desde Cap. 1</button>
+        </div>
+    </div>
+</div>
+<div class="vignette"></div>
+<div class="scanlines"></div>
+<script>
+    document.getElementById("btn-reset").addEventListener("click", async () => {
+        const res = await fetch("{% url 'reiniciar_partida' %}", {
+            method: "POST",
+            headers: { "X-CSRFToken": "{{ csrf_token }}" },
+        });
+        if (res.ok) location.href = "{% url 'inicio' %}";
+    });
+</script>
+</body>
+</html>

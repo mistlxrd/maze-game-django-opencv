@@ -1,0 +1,7 @@
+# Finales de línea LF en el repo: evita que archivos guardados en Windows (CRLF) rompan scripts en Linux/macOS
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.pdf binary
+*.sql text eol=lf

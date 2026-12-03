@@ -4,32 +4,35 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Selección de personaje</title>
-    <link rel="stylesheet" href="{% static 'css/style.css' %}?v=2">
+    <title>Purple Adventure – Selección</title>
+    <link rel="stylesheet" href="{% static 'css/style.css' %}?v=3">
 </head>
-<body class="seleccion-body">
-<div class="personajes-container seleccion">
-    <h2 class="seleccion-titulo">Elige tu personaje</h2>
+<body>
+<div class="pa-screen">
+    <h1 class="pa-title">Purple Adventure</h1>
+    <p class="pa-subtitle">Elige tu personaje</p>
 
-    <div class="carrusel">
-        <button type="button" class="carrusel-flecha" id="anterior" aria-label="Personaje anterior">&#8249;</button>
-
-        <!-- Vecinos pequeños a los lados y el personaje actual al centro -->
-        <div class="carrusel-pista">
-            <img class="personaje-img carrusel-vecino" id="img-anterior" alt="">
-            <img class="personaje-img carrusel-centro" id="img-centro" alt="">
-            <img class="personaje-img carrusel-vecino" id="img-siguiente" alt="">
+    <div class="duel-grid" id="duel-grid">
+        {% for p in personajes %}
+        <div class="duel-card" data-id="{{ p.id }}" data-nombre="{{ p.nombre }}" data-index="{{ forloop.counter0 }}">
+            <img class="personaje-pixel" src="{{ p.imagen_url }}" alt="{{ p.nombre }}">
+            <h3 class="personaje-nombre">{{ p.nombre }}</h3>
+            <p class="personaje-rol">
+                {% if p.nombre == "Profe" %}Revisor de tareas{% else %}Sujeto de prueba{% endif %}
+            </p>
         </div>
-
-        <button type="button" class="carrusel-flecha" id="siguiente" aria-label="Personaje siguiente">&#8250;</button>
+        {% endfor %}
     </div>
 
-    <h3 class="personaje-nombre carrusel-nombre" id="nombre"></h3>
-    <div class="carrusel-puntos" id="puntos"></div>
-    <p class="carrusel-ayuda">Usa &larr; &rarr; o A / D para cambiar de personaje</p>
+    <div class="pa-actions">
+        <button type="button" class="pa-btn" id="ir-tablero">Entrar</button>
+    </div>
 
-    <button type="button" class="boton-tablero" id="ir-tablero">Ir al tablero</button>
+    <p class="pa-hint">&larr; &rarr; o A / D para elegir &bull; ENTER para entrar</p>
 </div>
+
+<div class="vignette"></div>
+<div class="scanlines"></div>
 
 {{ personajes|json_script:"datos-personajes" }}
 {{ seleccionado_id|json_script:"datos-seleccionado" }}
@@ -39,69 +42,52 @@
     const seleccionadoId = JSON.parse(document.getElementById("datos-seleccionado").textContent);
     const URL_SELECCIONAR = "{% url 'seleccionar_personaje' 0 %}".replace(/0$/, "");
     const URL_TABLERO = "{% url 'tablero' %}";
+    const URL_PROFE = "{% url 'profe_revisando' %}";
 
-    const imgCentro = document.getElementById("img-centro");
-    const imgAnterior = document.getElementById("img-anterior");
-    const imgSiguiente = document.getElementById("img-siguiente");
-    const nombre = document.getElementById("nombre");
-    const puntos = document.getElementById("puntos");
-
-    // Parte en el personaje elegido actualmente (o el primero)
+    const cards = Array.from(document.querySelectorAll(".duel-card"));
     let indice = Math.max(0, personajes.findIndex((p) => p.id === seleccionadoId));
 
-    // Índice circular: después del último vuelve al primero
-    const circular = (i) => (i + personajes.length) % personajes.length;
-
-    personajes.forEach((p, i) => {
-        const punto = document.createElement("span");
-        punto.className = "carrusel-punto";
-        punto.addEventListener("click", () => { indice = i; mostrar(); });
-        puntos.appendChild(punto);
-    });
-
     function mostrar() {
-        const actual = personajes[indice];
-        const ant = personajes[circular(indice - 1)];
-        const sig = personajes[circular(indice + 1)];
-
-        imgCentro.src = actual.imagen_url;
-        imgCentro.alt = actual.nombre;
-        imgAnterior.src = ant.imagen_url;
-        imgSiguiente.src = sig.imagen_url;
-        nombre.textContent = actual.nombre;
-
-        // Pequeña animación al cambiar
-        imgCentro.classList.remove("animar");
-        void imgCentro.offsetWidth;
-        imgCentro.classList.add("animar");
-
-        [...puntos.children].forEach((el, i) => el.classList.toggle("activo", i === indice));
+        cards.forEach((card, i) => card.classList.toggle("activo", i === indice));
     }
 
     function mover(paso) {
-        indice = circular(indice + paso);
+        if (!personajes.length) return;
+        indice = (indice + paso + personajes.length) % personajes.length;
         mostrar();
     }
 
-    async function irAlTablero() {
-        const res = await fetch(URL_SELECCIONAR + personajes[indice].id, {
+    async function entrar() {
+        const actual = personajes[indice];
+        if (!actual) return;
+
+        if (actual.nombre.toLowerCase() === "profe") {
+            location.href = URL_PROFE;
+            return;
+        }
+
+        const res = await fetch(URL_SELECCIONAR + actual.id, {
             method: "POST",
             headers: { "X-CSRFToken": "{{ csrf_token }}" },
         });
         if (res.ok) location.href = URL_TABLERO;
     }
 
-    document.getElementById("anterior").addEventListener("click", () => mover(-1));
-    document.getElementById("siguiente").addEventListener("click", () => mover(1));
-    imgAnterior.addEventListener("click", () => mover(-1));
-    imgSiguiente.addEventListener("click", () => mover(1));
-    document.getElementById("ir-tablero").addEventListener("click", irAlTablero);
+    cards.forEach((card, i) => {
+        card.addEventListener("click", () => {
+            indice = i;
+            mostrar();
+        });
+        card.addEventListener("dblclick", entrar);
+    });
+
+    document.getElementById("ir-tablero").addEventListener("click", entrar);
 
     document.addEventListener("keydown", (e) => {
         const tecla = e.key.toLowerCase();
         if (tecla === "arrowleft" || tecla === "a") mover(-1);
         else if (tecla === "arrowright" || tecla === "d") mover(1);
-        else if (tecla === "enter") irAlTablero();
+        else if (tecla === "enter") entrar();
     });
 
     if (personajes.length) mostrar();

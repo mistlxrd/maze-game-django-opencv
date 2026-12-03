@@ -1,0 +1,1660 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Capítulo 1 – Camilla y puerta</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #07040d; overflow: hidden; }
+  #wrap { width: 100vw; height: 100vh; display: flex; align-items: center; justify-content: center; }
+  #stage { position: relative; aspect-ratio: 16 / 9; width: min(100vw, calc(100vh * 16 / 9)); }
+  canvas { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
+  #thought {
+    position: absolute; left: 8%; right: 8%; top: 34%; min-height: 3em;
+    color: #e8d9ff; text-align: center; letter-spacing: .05em;
+    font: clamp(14px, 2.5vw, 30px)/1.4 "Courier New", monospace;
+    text-shadow: 2px 2px 0 #2a1b45, 0 0 8px #2a1b45; pointer-events: none;
+  }
+  #choices {
+    position: absolute; left: 0; right: 0; top: 30%; display: none; text-align: center;
+    color: #e8d9ff; font: clamp(14px, 2.5vw, 30px)/1.6 "Courier New", monospace;
+    text-shadow: 2px 2px 0 #2a1b45, 0 0 8px #2a1b45; letter-spacing: .05em;
+  }
+  #choices .q { margin-bottom: .6em; }
+  #choices .opt { display: inline-block; min-width: 9em; padding: .1em .6em; cursor: pointer; color: #9d7bd8; }
+  #choices .opt::before { content: "\00a0\00a0"; }
+  #choices .opt.sel { color: #e8d9ff; }
+  #choices .opt.sel::before { content: "\25B6\00a0"; }
+  #choices .opt-row { display: block; }
+  #battle-menu {
+    position: absolute; left: 0; right: 0; bottom: 11%; display: none; text-align: center;
+    color: #e8d9ff; font: clamp(13px, 2.2vw, 24px)/1.5 "Courier New", monospace;
+    text-shadow: 2px 2px 0 #2a1b45, 0 0 8px #2a1b45; letter-spacing: .05em;
+  }
+  #battle-menu .b-opt { display: inline-block; margin: 0 .6em; padding: .15em .5em; cursor: pointer; color: #9d7bd8; }
+  #battle-menu .b-opt::before { content: "\00a0\00a0"; }
+  #battle-menu .b-opt.sel { color: #e8d9ff; }
+  #battle-menu .b-opt.sel::before { content: "\25B6\00a0"; }
+  #skip-test {
+    position: absolute; top: 10px; right: 12px; z-index: 20;
+    padding: 4px 10px; background: rgba(12,7,22,0.8); color: #9d7bd8;
+    border: 1px solid #4a3577; font: 12px "Courier New", monospace;
+    text-decoration: none; cursor: pointer;
+  }
+  #skip-test:hover { color: #e8d9ff; border-color: #c77dff; }
+  #hint {
+    position: absolute; left: 0; right: 0; bottom: 4%; text-align: center;
+    color: #9d7bd8; font: clamp(11px, 1.6vw, 18px) "Courier New", monospace;
+    animation: blink 1.4s steps(2) infinite; pointer-events: none;
+  }
+  @keyframes blink { 50% { opacity: .25; } }
+  #scan {
+    position: absolute; inset: 0; pointer-events: none; mix-blend-mode: multiply;
+    background: repeating-linear-gradient(0deg, rgba(0,0,0,.2) 0 1px, transparent 1px 3px);
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="stage">
+    <canvas id="c" width="320" height="180"></canvas>
+    <div id="thought"></div>
+    <div id="choices">
+      <div class="q">¿Abrir la puerta?</div>
+      <div class="opt-row"><div class="opt sel" data-i="0">Abrir</div></div>
+      <div class="opt-row"><div class="opt" data-i="1">No abrir</div></div>
+    </div>
+    <div id="battle-menu"></div>
+    <a id="skip-test" href="{% url 'completar_capitulo' 1 %}">Saltar cap. (Test)</a>
+    <div id="hint"></div>
+    <div id="scan"></div>
+  </div>
+</div>
+
+<script>
+// ---- Configuración (en Django puedes pasar estos valores desde la vista) ----
+const NEXT_URL = "{% url 'completar_capitulo' 1 %}";            // vuelve al laberinto del capítulo 2
+const SKIN_COLOR = "#c9a0c8";     // tono de piel de tus manos (ya tirando a morado)
+
+// Escena 1: camilla
+const THOUGHTS = [
+  "…¿dónde estoy?",
+  "Las luces zumban. Siempre zumban.",
+  "Tengo turno temprano. ¿Cuánto dormí?",
+  "Todo se ve… morado.",
+  "Lo que era rojo ya no es rojo.",
+  "El suero gotea. Cuenta las gotas.",
+  "Tengo que levantarme."
+];
+
+// Escena 2: puerta (cantidad de pasos y pensamientos sueltos mientras caminas)
+const DOOR_STEPS = 6;
+const STEP_THOUGHTS = { 2: "Un paso más.", 4: "Hay luz por debajo de la puerta." };
+const CHOICES = [
+  { label: "Abrir",    abre: true,  thoughts: ["Tengo que llegar a mi casa."] },
+  { label: "No abrir", abre: false, thoughts: ["¿Quién está diciendo eso?", "Me tengo que ir para mi casa."] }
+];
+
+// Escena 3: pasillo del hospital
+const N3 = 8;   // pasos para llegar a la puerta del pabellón
+const S3_THOUGHTS = { 1: "Otro pasillo.", 3: "Las luces se apagan.", 5: "…¿Eso fue un golpe?" };
+const ARRIVAL = [
+  "Una puerta. Dice «PABELLÓN».",
+  "Se escuchan martillazos.",
+  "¿Qué estará pasando ahí dentro?",
+  "…Mejor lo ignoro."
+];
+
+// Escena 4: te das la vuelta y la salida estaba atrás; Escena 5: la calle
+const N4 = 8;   // pasos hasta la salida
+const TURN_THOUGHTS = ["La salida estaba atrás todo este tiempo.", "Dice «SALIDA»."];
+
+// ---- Canvas de baja resolución ----
+const W = 320, H = 180;
+const cv = document.getElementById("c");
+const ctx = cv.getContext("2d");
+ctx.imageSmoothingEnabled = false;
+const thoughtEl = document.getElementById("thought");
+const hintEl = document.getElementById("hint");
+const choicesEl = document.getElementById("choices");
+const optEls = Array.from(document.querySelectorAll("#choices .opt"));
+
+const C = {
+  bg: "#0c0716", ceil: "#33224f", ceilLine: "#241638", stain: "#2a1c45",
+  wall: "#2a1b45", wall2: "#241539", line: "#4a3577",
+  floor: "#1a1030", floor2: "#150d27",
+  glow: "#cdb6ff", fix: "#5a4a85", lamp: "#e8d9ff", lampOff: "#4a3d6b",
+  frame: "#6b5b95", frame2: "#54457a", night: "#0a0620", moon: "#e8d9ff",
+  mon: "#3a2d5c", screen: "#0b0620", trace: "#c77dff", gray: "#4a3d6b",
+  mattress: "#8f7fb8", blanket: "#7a62b0", blanketDk: "#6650a0", fold: "#a590d6",
+  bag: "#9d7bd8", bagEdge: "#d9cff0", tube: "#c9b8ee", tint: "#7a3cff",
+  door: "#3b2a5e", door2: "#2f2149", tape: "#e8d9ff"
+};
+
+function r(x, y, w, h, c) { ctx.fillStyle = c; ctx.fillRect(x | 0, y | 0, w | 0, h | 0); }
+function line(x0, y0, x1, y1, c) {
+  x0 |= 0; y0 |= 0; x1 |= 0; y1 |= 0;
+  const dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0);
+  const sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+  let e = dx + dy;
+  for (;;) {
+    r(x0, y0, 1, 1, c);
+    if (x0 === x1 && y0 === y1) break;
+    const e2 = 2 * e;
+    if (e2 >= dy) { e += dy; x0 += sx; }
+    if (e2 <= dx) { e += dx; y0 += sy; }
+  }
+}
+
+// Visión distorsionada (humo del antenazo): el cuadro se ondula, se duplica y late en morado
+const fxCanvas = document.createElement("canvas"); fxCanvas.width = W; fxCanvas.height = H;
+const fxc = fxCanvas.getContext("2d");
+function distorsion(t, k) {
+  if (k <= 0) return;
+  fxc.clearRect(0, 0, W, H); fxc.drawImage(cv, 0, 0);
+  for (let y = 0; y < H; y += 2) {
+    const off = (Math.sin(y * 0.09 + t * 0.006) * 4 + Math.sin(y * 0.023 - t * 0.003) * 3) * k;
+    ctx.drawImage(fxCanvas, 0, y, W, 2, off, y, W, 2);
+  }
+  ctx.globalAlpha = 0.3 * k; ctx.globalCompositeOperation = "lighter";
+  ctx.drawImage(fxCanvas, Math.round(4 * k * Math.sin(t * 0.004)), Math.round(2 * k * Math.cos(t * 0.003)));
+  ctx.globalCompositeOperation = "source-over";
+  ctx.globalAlpha = 0.14 * k * (0.5 + 0.5 * Math.sin(t * 0.01)); ctx.fillStyle = "#c77dff"; ctx.fillRect(0, 0, W, H);
+  ctx.globalAlpha = 1;
+}
+const vignette = ctx.createRadialGradient(W / 2, H * 0.45, 20, W / 2, H * 0.45, 190);
+vignette.addColorStop(0, "rgba(4,2,9,0)");
+vignette.addColorStop(0.55, "rgba(4,2,9,.45)");
+vignette.addColorStop(1, "rgba(4,2,9,.95)");
+
+const stars = [[6,4],[12,10],[20,6],[34,14],[28,20],[9,18],[36,5]];
+
+// ---- Estado ----
+let state = "cerrado";   // cerrado → abriendo → pensando → listo → fin(subiendo) → giro → caminando → eleccion → respuesta → pensando → fin
+let scene = 1;           // 1 = camilla, 2 = puerta
+let lid = 0;             // 0 = ojos cerrados, 1 = abiertos
+let sp = 0;              // 0 = acostado mirando el techo, 1 = incorporado mirando la habitación
+let typing = null, fullText = "";
+let flick = 1, dropUntil = 0;
+let lastBeat = -1;
+let queue = [], queueIdx = 0, onQueueDone = null;
+let steps = 0, dp = 0, dTarget = 0, stepBob = 0;   // escena 2
+let openA = 0, extraDark = 0, extraDarkTarget = 0;
+let selected = 0, chosen = -1;
+let cSteps = 0, cdp = 0, cTarget = 0, panA = 0;                    // escena 3
+let cSteps4 = 0, cdp4 = 0, cTarget4 = 0, exitA = 0, openD = 0;     // escena 4 (openD = puerta abriéndose)
+let cSteps5 = 0, s5p = 0, s5Target = 0, pasteroDist = 0, pasteroRecoil = 0, brawlCount = 0; // escena 5 (calle y pastero 1P)
+let fFist = 0, pFist = 0, spark1p = 0;
+let fHp = 100, pHp = 100, fLunge = 0, pLunge = 0, fGuard = false, pFlee = 0, bSel = 0, bBusy = false; // escena 6 (turnos)
+let fCharge = 0, hadouken = null, spark2d = null;
+let pSmoke = 0, pBuff = false, usoAntena = 0, distortUntil = 0, humo6 = [];   // antenazo del pastero
+const battleMenuEl = document.getElementById("battle-menu");
+let windGain = null, droneGain = null, audioDead = false, stageVisible = true, lastFrame = 0;
+let hammerOn = false, hammerTimer = null, hitShake = 0, hitFlash = 0;
+let lastLit = [[], []], lastClick = 0, corrDark = 0, blackoutUntil = 0;
+
+// ---- Audio (arranca con la primera tecla) ----
+let actx = null;
+function startAudio() {
+  if (audioDead) return;
+  if (actx) { if (actx.state === "suspended") actx.resume(); return; }
+  try {
+    actx = new (window.AudioContext || window.webkitAudioContext)();
+    if (actx.state === "suspended") actx.resume();
+    const lp = actx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 520;
+    const g = actx.createGain(); g.gain.value = 0.10; droneGain = g;
+    lp.connect(g); g.connect(actx.destination);
+    [55, 55.8, 82.4, 110, 110.7, 164.8].forEach(f => {
+      const o = actx.createOscillator(); o.type = "sawtooth"; o.frequency.value = f;
+      o.connect(lp); o.start();
+    });
+  } catch (e) { actx = null; }
+}
+// ¿Debe estar sonando? Solo si la página está a la vista y dibujando
+function audioShouldPlay() {
+  return !audioDead && stageVisible && document.visibilityState === "visible" && performance.now() - lastFrame < 700;
+}
+// Pausa el audio cuando la página queda oculta o cerrada, y lo reanuda al volver
+function syncAudio() {
+  if (!actx) return;
+  const ok = audioShouldPlay();
+  if (!ok && actx.state === "running") actx.suspend();
+  else if (ok && actx.state === "suspended") actx.resume();
+}
+// Apaga todo el audio para siempre (drone, viento, golpes), con un fundido opcional
+function killAudio(fadeSec) {
+  audioDead = true; stopHammer();
+  if (!actx) return;
+  const ac = actx, fs = fadeSec || 0;
+  try {
+    const now = ac.currentTime;
+    [droneGain, windGain].forEach(g => {
+      if (g) { g.gain.cancelScheduledValues(now); g.gain.setValueAtTime(g.gain.value, now); g.gain.linearRampToValueAtTime(0.0001, now + fs); }
+    });
+  } catch (e) {}
+  actx = null;   // pitidos, pasos y voz dejan de sonar al instante
+  setTimeout(() => { try { ac.close(); } catch (e) {} }, fs * 1000 + 150);
+}
+
+function beep() {
+  if (!actx) return;
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.type = "sine"; o.frequency.value = 880;
+  g.gain.setValueAtTime(0.07, actx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime + 0.12);
+  o.connect(g); g.connect(actx.destination);
+  o.start(); o.stop(actx.currentTime + 0.13);
+}
+// Sonido de "voz" de los pensamientos: un tic por letra, vocales más largas
+function tick(ch) {
+  if (!actx || !audioShouldPlay()) return;
+  if (actx.state === "suspended") actx.resume();
+  const vocal = "aeiouáéíóúAEIOU".indexOf(ch) >= 0;
+  const base = 200 + (ch ? (ch.toLowerCase().charCodeAt(0) % 12) * 22 : 0);
+  const dur = vocal ? 0.09 : 0.045;
+  const now = actx.currentTime;
+  const o = actx.createOscillator(), g = actx.createGain(), lp = actx.createBiquadFilter();
+  o.type = "square";
+  o.frequency.setValueAtTime(base * (vocal ? 1.25 : 1), now);
+  o.frequency.exponentialRampToValueAtTime(base * 0.8, now + dur);
+  lp.type = "lowpass"; lp.frequency.value = 1800;
+  g.gain.setValueAtTime(vocal ? 0.13 : 0.08, now);
+  g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+  o.connect(lp); lp.connect(g); g.connect(actx.destination);
+  o.start(now); o.stop(now + dur + 0.01);
+}
+// Paso sobre el piso: ráfaga corta de ruido grave
+function footstep() {
+  if (!actx) return;
+  const n = Math.floor(actx.sampleRate * 0.09);
+  const b = actx.createBuffer(1, n, actx.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 2);
+  const s = actx.createBufferSource(); s.buffer = b;
+  const lp = actx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 600;
+  const g = actx.createGain(); g.gain.value = 0.7;
+  s.connect(lp); lp.connect(g); g.connect(actx.destination); s.start();
+}
+// Puerta que cruje al abrirse
+function creak() {
+  if (!actx) return;
+  const now = actx.currentTime;
+  const o = actx.createOscillator(), g = actx.createGain(), lp = actx.createBiquadFilter();
+  o.type = "sawtooth";
+  o.frequency.setValueAtTime(180, now);
+  o.frequency.linearRampToValueAtTime(95, now + 1.1);
+  lp.type = "lowpass"; lp.frequency.value = 700;
+  g.gain.setValueAtTime(0.0001, now);
+  g.gain.exponentialRampToValueAtTime(0.07, now + 0.15);
+  g.gain.exponentialRampToValueAtTime(0.0001, now + 1.2);
+  o.connect(lp); lp.connect(g); g.connect(actx.destination);
+  o.start(now); o.stop(now + 1.25);
+}
+
+// Viento nocturno de la calle (entra al abrir la puerta)
+function startWind() {
+  if (!actx || windGain) return;
+  const n = actx.sampleRate * 2;
+  const b = actx.createBuffer(1, n, actx.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+  const src = actx.createBufferSource(); src.buffer = b; src.loop = true;
+  const bp = actx.createBiquadFilter(); bp.type = "bandpass"; bp.frequency.value = 500; bp.Q.value = 0.7;
+  windGain = actx.createGain(); windGain.gain.value = 0.0001;
+  src.connect(bp); bp.connect(windGain); windGain.connect(actx.destination); src.start();
+  windGain.gain.linearRampToValueAtTime(0.09, actx.currentTime + 2.5);
+  const lfo = actx.createOscillator(), lg = actx.createGain();
+  lfo.frequency.value = 0.18; lg.gain.value = 120;
+  lfo.connect(lg); lg.connect(bp.frequency); lfo.start();
+}
+
+// Ruido filtrado: base de pasos, chasquidos de luz y golpes
+function noiseBurst(dur, type, freq, gain) {
+  if (!actx) return;
+  const n = Math.max(1, Math.floor(actx.sampleRate * dur));
+  const b = actx.createBuffer(1, n, actx.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 2);
+  const s = actx.createBufferSource(); s.buffer = b;
+  const flt = actx.createBiquadFilter(); flt.type = type; flt.frequency.value = freq;
+  const g = actx.createGain(); g.gain.value = gain;
+  s.connect(flt); flt.connect(g); g.connect(actx.destination); s.start();
+}
+function lightClick() {
+  const now = performance.now();
+  if (now - lastClick < 150) return;
+  lastClick = now; noiseBurst(0.03, "highpass", 2500, 0.18);
+}
+// Martillazo detrás de la puerta: golpe sordo + chasquido + resonancia metálica
+function hammerHit(vol) {
+  if (!actx || actx.state !== "running") return;
+  const now = actx.currentTime;
+  const o = actx.createOscillator(), g = actx.createGain(), lp = actx.createBiquadFilter();
+  o.type = "sine";
+  o.frequency.setValueAtTime(260, now);
+  o.frequency.exponentialRampToValueAtTime(90, now + 0.14);
+  lp.type = "lowpass"; lp.frequency.value = 600;
+  g.gain.setValueAtTime(0.45 * vol, now);
+  g.gain.exponentialRampToValueAtTime(0.0001, now + 0.2);
+  o.connect(lp); lp.connect(g); g.connect(actx.destination);
+  o.start(now); o.stop(now + 0.22);
+  noiseBurst(0.07, "bandpass", 1100, 0.6 * vol);
+  const m = actx.createOscillator(), mg = actx.createGain();
+  m.type = "triangle"; m.frequency.value = 760;
+  mg.gain.setValueAtTime(0.06 * vol, now);
+  mg.gain.exponentialRampToValueAtTime(0.0001, now + 0.25);
+  m.connect(mg); mg.connect(actx.destination);
+  m.start(now); m.stop(now + 0.27);
+}
+const HAMMER_PATTERN = [700, 700, 1400, 350, 350, 900, 1800];
+// Más fuerte al acercarte al pabellón, y se aleja cuando caminas hacia la salida
+function hammerVol() { return scene === 4 ? 0.12 + 0.4 * (1 - cdp4) : 0.35 + 0.65 * cdp; }
+function startHammer() {
+  if (hammerOn) return;
+  hammerOn = true;
+  let i = 0;
+  (function next() {
+    if (!hammerOn) return;
+    hammerHit(hammerVol());
+    hitShake = 2; hitFlash = 1;
+    hammerTimer = setTimeout(next, HAMMER_PATTERN[i++ % HAMMER_PATTERN.length]);
+  })();
+}
+function stopHammer() { hammerOn = false; clearTimeout(hammerTimer); }
+
+// ---- Sprites de píxeles: cada letra es un color de la paleta, "." es transparente ----
+function drawSprite(rows, pal, x, y, ps, flip, tint) {
+  for (let ry = 0; ry < rows.length; ry++) {
+    const row = rows[ry], n = row.length;
+    for (let rx = 0; rx < n; rx++) {
+      const ch = row[rx];
+      if (ch === ".") continue;
+      const col = tint || pal[ch];
+      if (!col) continue;
+      const cx = flip ? n - 1 - rx : rx;
+      const x0 = Math.round(x + cx * ps), y0 = Math.round(y + ry * ps);
+      ctx.fillStyle = col;
+      ctx.fillRect(x0, y0, Math.max(1, Math.round(x + (cx + 1) * ps) - x0), Math.max(1, Math.round(y + (ry + 1) * ps) - y0));
+    }
+  }
+}
+const PAL_PASTERO = {
+  k: "#0e0719", h: "#33224f", H: "#4a3577", j: "#6b5b95", d: "#e8d9ff",
+  s: "#a585b8", S: "#7d5f94", b: "#5f4778", e: "#e8d9ff", p: "#120924",
+  m: "#3a1d4a", t: "#e8d9ff", g: "#3b3166", G: "#2a2150", x: "#8f7fb8",
+  z: "#140b26", w: "#8f7fb8"
+};
+const PAL_F = {
+  k: "#120924", a: "#2a1b45", A: "#4a3577", s: SKIN_COLOR, S: "#a67fa8",
+  e: "#e8d9ff", p: "#120924", g: "#9d8ac8", G: "#7a68a8", o: "#cdb6ff",
+  t: "#e8d9ff", z: "#6b5b95"
+};
+// De frente (calle en primera persona): capucha, ojeras, barba de días, polerón con bolsillo
+const PASTERO_FRONT = [
+  "........kkkkkkkk........",
+  "......kkhhhhhhhhkk......",
+  ".....khhHHHHHHHHhhk.....",
+  "....khHHHjjjjjjHHHhk....",
+  "...khHHkkkkkkkkkkHHhk...",
+  "...khHkSSSSSSSSSSkHhk...",
+  "...khHkSkkkSSkkkSkHhk...",
+  "...khHkSSepSSpeSSkHhk...",
+  "...khHkSbbbssbbbSkHhk...",
+  "...khHkssssSSsssskHhk...",
+  "...khHkssskSSkssskHhk...",
+  "...khHkbbmtktmmbbkHhk...",
+  "...khHkSbbbbbbbbSkHhk...",
+  "...khHHkSbbbbbbSkHHhk...",
+  "....khHHkkSSSSkkHHhk....",
+  "..kkhhHHHhkSSkhHHHhhkk..",
+  ".khhHHHjHHhdkkdhHHjHHHhk",
+  "khhHHHjHHHdHHdHHHjHHHhhk",
+  "khHHHjHHHHdHHdHHHHjHHHhk",
+  "khHHHjHHHHdHHdHHHHjHHHhk",
+  "khHHjHHHHHHHHHHHHHHjHHhk",
+  "khHHjHHkkkkkkkkkkHHjHHhk",
+  "khHHjHHkhhhhhhhhkHHjHHhk",
+  "khHHjHHkhhhhhhhhkHHjHHhk",
+  "kSsHHHHHkkkkkkkkHHHHHsSk",
+  "kSsskhhhhhhhhhhhhhhkssSk",
+  ".kSk.ggggggggggggggg.kSk",
+  "....ggggGggggggGgggg....",
+  "....ggggGgggggggGggg....",
+  "....gggxGggggggggGggg...",
+  "....gggggggg..gggggggg..",
+  "....ggxxgggg..gggGgggg..",
+  "....gggggGgg..ggggggxg..",
+  "....gggggggg..gggggggg..",
+  "....gGgggggg..ggggggGg..",
+  "....gggggggg..gggggggg..",
+  "...zzzzzzzzz..zzzzzzzzz.",
+  "...wwwwwwwww..wwwwwwwww."
+];
+const PASTERO_FRONT_BLINK = PASTERO_FRONT.map((row, i) => i === 7 ? row.replace("SSepSSpeSS", "SSkkSSkkSS") : row);
+// De perfil mirando a la izquierda (batalla por turnos)
+const PASTERO_SIDE = [
+  ".......kkkkkk.....",
+  ".....kkhhhhhhk....",
+  "....khhHHHHHhhk...",
+  "...khHHjjjHHHhhk..",
+  "..kkkkkHHHHHHHhk..",
+  "..kSSSkHHHHHHHhk..",
+  ".kSpekSkHHHHHHhk..",
+  ".kbbSSSkHHHHHHhk..",
+  "kssSSSSkHHHHHHhk..",
+  ".kmtbSSkHHHHHHhk..",
+  ".kbbbbkHHHHHHHhk..",
+  "..kkkkHHHHHHHHhk..",
+  "...khHHHHjHHHHHhk.",
+  "...khHHHHjHHHHHhk.",
+  "..ksskHHHjHHHHHhk.",
+  "...khHHHHjHHHHHhk.",
+  "...khHdHHjHHHHHhk.",
+  "...khHdHHjHHHHHhk.",
+  "...khHHHHjHHHHHhk.",
+  "...kkkkkkkkkkkkkk.",
+  "....kggggggggggk..",
+  "....kggGgggggggk..",
+  "....kgggggk.kggk..",
+  "....kggxgk..kggk..",
+  "....kggggk..kgGk..",
+  "....kgGggk..kggk..",
+  "....kggggk..kggk..",
+  "...kzzzzzk.kzzzk..",
+  "...kwwwwwk.kwwwk.."
+];
+// F de perfil mirando a la derecha: pelo revuelto, bata con puntos, cinta del suero en el brazo
+const F_SIDE = [
+  ".....kkkkkk.......",
+  "....kaaAaaak......",
+  "...kaaAAaaaak.....",
+  "...kaaaaaaaask....",
+  "...kaaasssssssk...",
+  "...kaasssssepsk...",
+  "...kaasssssssssk..",
+  "....kassssssSsk...",
+  "....kSsssskkssk...",
+  ".....kSsssssk.....",
+  "......kSSSk.......",
+  "....kggggggggk....",
+  "...kgggoggggogk...",
+  "...kggggggggggk...",
+  "...kgoggGgggggk...",
+  "...kgggGGssggggk..",
+  "...kgogGGssgogk...",
+  "...kgggGGtsgggk...",
+  "...kggggGssggggk..",
+  "...kgoggGkkgogk...",
+  "...kggggGggggggk..",
+  "...kgggggggogggk..",
+  "...kGggggggggggk..",
+  "...kGGGGGGGGGGGk..",
+  "....kSsk..kSsk....",
+  "....kssk..kssk....",
+  "....kssk..kssk....",
+  "....kSsk..kSsk....",
+  "....kssk..kssk....",
+  "....kssk..kssk....",
+  "...kzzzzk.kzzzzk..",
+  "...kkkkkk.kkkkkk.."
+];
+const FIST_PASTERO = [
+  ".kkkkkkkk.",
+  "kssksskssk",
+  "ksSksSksSk",
+  "kssssssssk",
+  "kSssssssSk",
+  "kSSssssSSk",
+  ".kSSSSSSk.",
+  ".kHHHHHHk.",
+  ".kHHHHHHk."
+];
+const FIST_F = [
+  ".kkkkkkkk.",
+  "kssksskssk",
+  "ksSksSksSk",
+  "kssssssssk",
+  "kSssttsssk",
+  "kSssttsSSk",
+  ".kSSSSSSk.",
+  "kggggggggk",
+  "kgoggggogk",
+  "kggggogggk",
+  "kgoggggggk",
+  "kggggggogk"
+];
+
+// ---- Piezas reutilizables ----
+function trace(i, t) {
+  const p = ((((t / 1000) - i * 0.03) % 1.1) + 1.1) % 1.1 / 1.1;
+  if (p < 0.05) return -8 * (p / 0.05);
+  if (p < 0.10) return -8 + 14 * ((p - 0.05) / 0.05);
+  if (p < 0.14) return 6 * (1 - (p - 0.10) / 0.04);
+  return 0;
+}
+function drawMonitor(x, y, w, h, t) {
+  r(x, y, w, h, C.mon);
+  const sx = x + 4, sy = y + 4, sw = w - 8, sh = h - 10;
+  r(sx, sy, sw, sh, C.screen);
+  const mid = sy + (sh / 2 | 0);
+  let prev = mid;
+  for (let i = 0; i < sw; i++) {
+    const yy = Math.round(mid + trace(i * 36 / sw, t) * sh / 26);
+    r(sx + i, Math.min(yy, prev), 1, Math.abs(yy - prev) + 1, C.trace);
+    prev = yy;
+  }
+  r(x + w - 7, y + h - 5, 2, 2, C.trace);
+}
+function drawWindow(x, y, w, h, t) {
+  r(x, y, w, h, C.frame);
+  r(x + 3, y + 3, w - 6, h - 6, C.night);
+  r(x + w - 16, y + 7, 6, 10, C.moon); r(x + w - 18, y + 9, 10, 6, C.moon);
+  stars.forEach((s, i) => { if (((t / 400 + i) | 0) % 3) r(x + 3 + s[0], y + 3 + s[1], 1, 1, C.moon); });
+  r(x + (w / 2 | 0) - 1, y + 3, 2, h - 6, C.frame);
+  r(x + 3, y + (h / 2 | 0) - 1, w - 6, 2, C.frame);
+}
+function drawIV(px, ptop, pbot, t) {
+  r(px, ptop, 2, pbot - ptop, C.gray);
+  r(px - 8, ptop, 18, 2, C.gray);
+  r(px - 6, ptop + 4, 14, 20, C.bagEdge);
+  r(px - 5, ptop + 5, 12, 18, C.bag);
+  r(px, ptop + 24, 2, 3, C.tube);
+  r(px - 1, ptop + 27, 4, 8, C.bagEdge);
+  r(px, ptop + 28, 2, 6, C.screen);
+  r(px, ptop + 28 + ((t / 600) % 1) * 5, 1, 1, C.bag);
+  return [px + 1, ptop + 35];
+}
+
+// ---- Escena 1, vista 1: acostado, mirando el techo (primera persona) ----
+function btop(x, br) {
+  return 150 + br - 16 * Math.exp(-Math.pow((x - 160) / 90, 2))
+       - 6 * Math.exp(-Math.pow((x - 95) / 30, 2)) - 6 * Math.exp(-Math.pow((x - 225) / 30, 2));
+}
+function drawLying(t) {
+  r(0, 0, W, H, C.ceil);
+  [8, 30, 54, 80, 108, 140].forEach(y => r(0, y, W, 1, C.ceilLine));
+  for (let k = -4; k <= 4; k++) line(160 + k * 12, 0, 160 + k * 58, H, C.ceilLine);
+  r(214, 36, 14, 6, C.stain); r(218, 42, 10, 5, C.stain); r(222, 47, 4, 3, C.stain);
+
+  ctx.globalAlpha = 0.06 * flick; r(30, 0, 260, 150, C.glow);
+  ctx.globalAlpha = 0.09 * flick; r(90, 0, 140, 90, C.glow); ctx.globalAlpha = 1;
+  r(112, 12, 96, 18, C.fix);
+  r(116, 15, 88, 12, flick > 0.5 ? C.lamp : C.lampOff);
+  r(158, 15, 2, 12, C.fix);
+
+  for (let y = 0; y < H; y++) {
+    const xl = Math.max(0, ((y - 20) * 0.8) | 0);
+    if (xl > 0) {
+      r(0, y, xl, 1, C.wall); r(W - xl, y, xl, 1, C.wall);
+      r(xl - 1, y, 1, 1, C.line); r(W - xl, y, 1, 1, C.line);
+    }
+  }
+
+  drawMonitor(4, 84, 38, 38, t);
+  drawWindow(276, 82, 38, 42, t);
+
+  const tip = drawIV(62, 14, H, t);
+  line(tip[0], tip[1], 214, 150, C.tube);
+
+  r(0, 138, 18, 42, C.frame2); r(0, 138, 18, 2, C.frame);
+  r(W - 18, 138, 18, 42, C.frame2); r(W - 18, 138, 18, 2, C.frame);
+
+  const br = Math.round(Math.sin(t / 900));
+  for (let x = 18; x < W - 18; x++) {
+    const y0 = btop(x, br) | 0;
+    r(x, y0, 1, H - y0, C.blanket);
+    r(x, y0, 1, 1, C.fold);
+    r(x, y0 + 16, 1, 2, C.blanketDk);
+    r(x, y0 + 30, 1, 2, C.fold);
+  }
+
+  const hb = br;
+  r(98, 141 + hb, 26, 11, SKIN_COLOR); r(122, 144 + hb, 7, 3, SKIN_COLOR);
+  r(98, 150 + hb, 26, 2, "#a67fa8"); r(104, 141 + hb, 1, 4, "#a67fa8"); r(110, 141 + hb, 1, 4, "#a67fa8");
+  r(204, 140 + hb, 26, 11, SKIN_COLOR); r(228, 143 + hb, 7, 3, SKIN_COLOR);
+  r(204, 149 + hb, 26, 2, "#a67fa8"); r(210, 140 + hb, 1, 4, "#a67fa8"); r(216, 140 + hb, 1, 4, "#a67fa8");
+  r(206, 146 + hb, 6, 2, C.tape);
+}
+
+// ---- Escena 1, vista 2: incorporado, mirando la habitación ----
+function drawRoom(t) {
+  r(0, 0, W, H, C.wall);
+  r(0, 0, W, 5, C.ceil);
+  r(0, 98, W, 6, C.wall2);
+  r(0, 104, W, 76, C.floor);
+  [112, 124, 140, 160].forEach(y => r(0, y, W, 1, C.floor2));
+  for (let k = -7; k <= 7; k++) line(160 + k * 16, 104, 160 + k * 60, H, C.floor2);
+
+  ctx.globalAlpha = 0.10 * flick; r(60, 0, 200, 100, C.glow); ctx.globalAlpha = 1;
+  r(130, 0, 60, 5, C.fix); r(134, 5, 52, 2, flick > 0.5 ? C.lamp : C.lampOff);
+
+  r(204, 34, 42, 70, C.frame2); r(207, 37, 36, 67, C.door); r(211, 41, 28, 60, C.door2);
+  r(221, 46, 8, 16, C.night); r(223, 49, 4, 8, C.glow);
+  r(238, 72, 2, 3, C.moon);
+  ctx.globalAlpha = 0.25; r(206, 104, 38, 8, C.lamp); ctx.globalAlpha = 1;
+  r(206, 104, 38, 1, C.lamp);
+
+  drawMonitor(14, 38, 40, 34, t);
+  r(32, 72, 4, 32, C.gray); r(24, 102, 20, 3, C.gray);
+  drawWindow(264, 24, 42, 46, t);
+
+  const tip = drawIV(72, 8, 110, t);
+  line(tip[0], tip[1], 86, 120, C.tube);
+
+  r(60, 90, 6, 34, C.frame2); r(254, 90, 6, 34, C.frame2);
+  r(60, 104, 200, 10, C.frame2); r(60, 104, 200, 2, C.frame);
+  r(66, 114, 188, 8, C.mattress);
+  const br = Math.round(Math.sin(t / 900));
+  for (let x = 24; x < W - 24; x++) {
+    const y0 = (136 + br - 12 * Math.exp(-Math.pow((x - 135) / 22, 2)) - 12 * Math.exp(-Math.pow((x - 185) / 22, 2))) | 0;
+    r(x, y0, 1, H - y0, C.blanket);
+    r(x, y0, 1, 1, C.fold);
+    r(x, y0 + 14, 1, 2, C.blanketDk);
+  }
+}
+
+// ---- Escena 2: caminas hacia la puerta (primera persona) ----
+function drawDoorView(t) {
+  const hz = 100;
+  const s = 1 + dp * 1.6;
+  r(0, 0, W, H, C.wall);
+  r(0, 0, W, 6, C.ceil);
+  r(0, hz - 6, W, 6, C.wall2);
+  r(0, hz, W, H - hz, C.floor);
+
+  // costuras de la pared: se abren hacia los lados al acercarte
+  [-3, -2, -1, 1, 2, 3].forEach(k => {
+    const x = 160 + k * 52 * s;
+    if (x > 0 && x < W) { r(x, 6, 1, hz - 12, C.wall2); r(x + 1, 6, 1, hz - 12, C.line); }
+  });
+
+  // piso en perspectiva: las filas avanzan con tus pasos
+  for (let i = 1; i <= 14; i++) {
+    const z = i - dp * DOOR_STEPS;
+    if (z < 0.5) continue;
+    const y = hz + 40 / z;
+    if (y < H) r(0, y, W, 1, C.floor2);
+  }
+  for (let k = -8; k <= 8; k++) line(160, hz, 160 + k * 40, H, C.floor2);
+
+  // lámpara del pasillo
+  ctx.globalAlpha = 0.10 * flick; r(60, 0, 200, 100, C.glow); ctx.globalAlpha = 1;
+  r(130, 0, 60, 5, C.fix); r(134, 5, 52, 2, flick > 0.5 ? C.lamp : C.lampOff);
+
+  // puerta (crece al acercarte)
+  const dw = 42 * s, dh = 70 * s, cx = 160;
+  const bottom = hz + 4 + (s - 1) * 14;
+  const x0 = cx - dw / 2, y0 = bottom - dh;
+  r(x0 - 3 * s, y0 - 3 * s, dw + 6 * s, dh + 3 * s, C.frame2);
+  r(x0, y0, dw, dh, C.door);
+  r(x0 + 4 * s, y0 + 4 * s, dw - 8 * s, dh - 4 * s, C.door2);
+  r(cx - 4 * s, y0 + 10 * s, 8 * s, 16 * s, C.night);
+  r(cx - 2 * s, y0 + 13 * s, 4 * s, 8 * s, C.glow);
+  r(x0 + dw - 8 * s, y0 + dh * 0.55, 2 * s, 3 * s, C.moon);
+  ctx.globalAlpha = 0.28; r(x0, bottom, dw, 8 * s, C.lamp); ctx.globalAlpha = 1;
+  r(x0, bottom, dw, 1, C.lamp);
+
+  // la puerta se abre: la luz inunda la pantalla
+  if (openA > 0) {
+    const gw = dw * (0.15 + openA * 3.2), gh = dh * (0.25 + openA * 2.2);
+    ctx.globalAlpha = Math.min(0.8, openA * 0.9);
+    r(cx - gw / 2, bottom - gh, gw, gh, "#b9a0ff");
+    ctx.globalAlpha = 1;
+  }
+}
+
+// ---- Escena 3: pasillo del hospital (primera persona, perspectiva real) ----
+const GLYPHS = {
+  P: ["111","101","111","100","100"], A: ["010","101","111","101","101"],
+  B: ["110","101","110","101","110"], E: ["111","100","110","100","111"],
+  L: ["100","100","100","100","111"], O: ["111","101","101","101","111"],
+  N: ["101","111","111","101","101"], X: ["101","101","010","101","101"],
+  I: ["111","010","010","010","111"], T: ["111","010","010","010","010"],
+  S: ["111","100","111","001","111"], D: ["110","101","101","101","110"]
+};
+function rgbOf(h) { return [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)]; }
+const CC = { wall: rgbOf("#3a2763"), ceil: rgbOf("#2e1f50"), floor: rgbOf("#261a45") };
+function shadeRGB(c, k) { return "rgb(" + ((c[0] * k) | 0) + "," + ((c[1] * k) | 0) + "," + ((c[2] * k) | 0) + ")"; }
+const CORR = { f: 100, cx: 160, cy: 88, YC: -0.75, YF: 0.85, ZD: 12, LEN: 10 };
+const FIX_Z = [1.5, 3.5, 5.5, 7.5, 9.5, 11.5];
+
+// Las luces parpadean en ola; tras el apagón se encienden de una en una
+function fixtureLit(i, t) {
+  if (t < blackoutUntil) return false;
+  if (blackoutUntil > 0 && t < blackoutUntil + i * 320) return false;
+  const ph = (((t / 800) - i * 0.7) % 4 + 4) % 4;
+  if (ph > 3.0) return false;
+  if (Math.sin(t * 0.013 + i * 9.1) * Math.sin(t * 0.031 + i * 3.7) > 0.8) return false;
+  return true;
+}
+// Panel pegado a una pared lateral entre dos profundidades del mundo
+function sidePanel(side, zA, zB, yA, yB, col, c, zEnd) {
+  let a = zA - c, b = zB - c;
+  if (b < 0.7 || a >= zEnd) return;
+  a = Math.max(a, 0.7); b = Math.min(b, zEnd - 0.02);
+  if (b <= a) return;
+  const f = CORR.f, cx = CORR.cx, cy = CORR.cy;
+  ctx.fillStyle = col;
+  for (let d = Math.max(1, Math.floor(f / b)); d <= Math.ceil(f / a); d++) {
+    const x = side < 0 ? cx - d : cx + d - 1;
+    if (x < 0 || x >= W) continue;
+    const y1 = Math.round(cy + yA * d), y2 = Math.round(cy + yB * d);
+    ctx.fillRect(x, y1, 1, Math.max(1, y2 - y1));
+  }
+}
+function rowFill(y, hw, col) {
+  const x0 = Math.max(0, Math.round(CORR.cx - hw)), x1 = Math.min(W, Math.round(CORR.cx + hw));
+  ctx.fillStyle = col; ctx.fillRect(x0, y, x1 - x0, 1);
+}
+const SIDE_DOORS = [[-1, 3.2, 4.4], [-1, 7.0, 8.2], [1, 5.0, 6.2], [1, 9.0, 10.2]];
+function viewFwd() { return { rev: false, zd: 12, c: cdp * CORR.LEN, main: scene === 3 }; }
+function viewBack() { return { rev: true, zd: 13, c: 2 + cdp4 * 9, main: scene === 4 }; }
+
+function drawCorridor(t, v) {
+  const f = CORR.f, cx = CORR.cx, cy = CORR.cy, YC = CORR.YC, YF = CORR.YF;
+  const c = v.c, zd = v.zd, zEnd = zd - c;
+  const L = lastLit[v.rev ? 1 : 0];
+  r(0, 0, W, H, C.bg);
+
+  // techo y piso, con más sombra mientras más lejos
+  for (let y = 0; y < cy; y++) {
+    const dy = cy - y, z = (-YC * f) / dy;
+    if (z >= zEnd) continue;
+    rowFill(y, dy / -YC, shadeRGB(CC.ceil, Math.max(0.2, 1 - z / 15)));
+  }
+  for (let y = cy + 1; y < H; y++) {
+    const dy = y - cy, z = (YF * f) / dy;
+    if (z >= zEnd) continue;
+    rowFill(y, dy / YF, shadeRGB(CC.floor, Math.max(0.2, 1 - z / 15)));
+  }
+  // paredes laterales
+  for (let d = 1; d <= cx; d++) {
+    const z = f / d;
+    if (z >= zEnd) continue;
+    ctx.fillStyle = shadeRGB(CC.wall, Math.max(0.2, 1 - z / 15));
+    const y1 = Math.round(cy + YC * d), y2 = Math.round(cy + YF * d);
+    ctx.fillRect(cx - d, y1, 1, y2 - y1);
+    ctx.fillRect(cx + d - 1, y1, 1, y2 - y1);
+  }
+
+  // juntas del piso y techo y costuras de las paredes: se deslizan con tus pasos
+  for (let k = Math.ceil(c); k < zd; k++) {
+    const z = k - c;
+    if (z < 0.7) continue;
+    const yf = cy + (YF * f) / z, yc = cy + (YC * f) / z, hw = f / z;
+    r(cx - hw, yf, 2 * hw, 1, C.floor2);
+    r(cx - hw, yc, 2 * hw, 1, C.ceilLine);
+    r(cx - hw, yc, 1, yf - yc, C.wall2);
+    r(cx + hw - 1, yc, 1, yf - yc, C.wall2);
+  }
+  [-0.66, -0.33, 0, 0.33, 0.66].forEach(X =>
+    line(cx + X * f / 0.7, cy + YF * f / 0.7, cx + X * f / zEnd, cy + YF * f / zEnd, C.floor2));
+  sidePanel(-1, 0, zd, 0.30, 0.36, C.line, c, zEnd);
+  sidePanel(1, 0, zd, 0.30, 0.36, C.line, c, zEnd);
+  sidePanel(-1, 0, zd, 0.62, 0.85, "#1b1030", c, zEnd);
+  sidePanel(1, 0, zd, 0.62, 0.85, "#1b1030", c, zEnd);
+
+  // otras puertas del pasillo, cerradas (espejadas si miras hacia atrás)
+  SIDE_DOORS.forEach(p => {
+    const sd = v.rev ? -p[0] : p[0];
+    const za = v.rev ? 12 - p[2] : p[1], zb = v.rev ? 12 - p[1] : p[2];
+    sidePanel(sd, za - 0.1, zb + 0.1, -0.4, 0.85, C.frame2, c, zEnd);
+    sidePanel(sd, za, zb, -0.35, 0.85, C.door, c, zEnd);
+    sidePanel(sd, za + 0.35, zb - 0.35, -0.2, 0.0, C.night, c, zEnd);
+  });
+
+  // pared del fondo
+  const ew = f / zEnd;
+  const ey1 = cy + YC * ew, ey2 = cy + YF * ew;
+  r(cx - ew, ey1, 2 * ew, ey2 - ey1, C.wall2);
+  const dx = 0.55 * ew, dy1 = cy - 0.45 * ew;
+  r(cx - dx - 2, dy1 - 2, 2 * dx + 4, ey2 - dy1 + 2, C.frame2);
+
+  if (!v.rev) {
+    // puerta doble del pabellón
+    r(cx - dx, dy1, dx - 0.5, ey2 - dy1, C.door);
+    r(cx + 0.5, dy1, dx - 0.5, ey2 - dy1, C.door);
+    r(cx - 0.5, dy1, 1, ey2 - dy1, C.frame2);
+    const ph = Math.max(2, 0.2 * ew);
+    [-0.5, 0.5].forEach(sg => {
+      const px = cx + sg * dx - ph / 2, py = cy - 0.15 * ew - ph / 2;
+      r(px - 1, py - 1, ph + 2, ph + 2, C.frame2);
+      r(px, py, ph, ph, C.night);
+      ctx.globalAlpha = 0.45 + hitFlash * 0.5; r(px + 1, py + 1, ph - 2, ph - 2, C.glow); ctx.globalAlpha = 1;
+    });
+    ctx.globalAlpha = 0.28; r(cx - dx, ey2, 2 * dx, Math.max(2, 0.12 * ew), C.lamp); ctx.globalAlpha = 1;
+    r(cx - dx, ey2 - 1, 2 * dx, 1, C.lamp);
+    drawSign("PABELLÓN", 31, 0.8, ew, cy - 0.74 * ew, cx);
+  } else {
+    // salida: puerta de vidrio; afuera está oscuro. Al abrirse, las hojas giran y aparece la calle
+    const gx = cx - dx, gw = 2 * dx, gh = ey2 - dy1;
+    if (openD > 0) {   // la calle, vista por la puerta
+      r(gx, dy1, gw, gh, "#0b0618");
+      r(gx, dy1 + gh * 0.62, gw, gh * 0.38, "#150e26");
+      r(gx + gw * 0.7, dy1 + gh * 0.18, Math.max(1, gw * 0.07), Math.max(1, gh * 0.1), C.moon);
+      ctx.globalAlpha = 0.25; r(gx + gw * 0.2, dy1 + gh * 0.35, Math.max(2, gw * 0.1), Math.max(2, gh * 0.3), "#8c6bd6"); ctx.globalAlpha = 1;
+    }
+    const lw = (dx - 0.5) * (1 - 0.88 * openD);
+    r(gx, dy1, lw, gh, "#1a1030");
+    r(cx + dx - lw, dy1, lw, gh, "#1a1030");
+    ctx.globalAlpha = 0.2 + 0.05 * Math.sin(t / 500); r(gx, dy1, lw, gh, "#7a5bd6"); r(cx + dx - lw, dy1, lw, gh, "#7a5bd6"); ctx.globalAlpha = 1;
+    if (openD < 0.05) r(cx - 0.5, dy1, 1, gh, C.frame2);
+    r(cx - 0.12 * ew, cy + 0.1 * ew, 1, Math.max(2, 0.2 * ew), C.frame2);
+    r(cx + 0.12 * ew, cy + 0.1 * ew, 1, Math.max(2, 0.2 * ew), C.frame2);
+    ctx.globalAlpha = 0.12; r(cx - dx * 1.4, ey2, 2.8 * dx, Math.max(2, 0.3 * ew), "#7a5bd6"); ctx.globalAlpha = 1;
+    drawSign("SALIDA", 23, 0.62, ew, cy - 0.7 * ew, cx);
+  }
+
+  // luces del techo que se prenden y se apagan
+  let nearLit = 0, nearTot = 0;
+  FIX_Z.forEach((fz, i) => {
+    const z = (v.rev ? 12 - fz : fz) - c;
+    if (z < 0.8) return;
+    const on = fixtureLit(i, t);
+    if (z < 8) { nearTot++; if (on) nearLit++; }
+    if (L[i] !== undefined && L[i] !== on && z < 7) lightClick();
+    L[i] = on;
+    const y1 = cy + YC * f / (z - 0.15), y2 = cy + YC * f / (z + 0.15), w = 0.5 * f / z;
+    r(cx - w / 2, y1, w, Math.max(1, y2 - y1), on ? C.lamp : C.lampOff);
+    if (on) {
+      const gw = 1.8 * f / z;
+      ctx.globalAlpha = 0.13; r(cx - gw / 2, cy + YF * f / z - 0.18 * f / z, gw, 0.36 * f / z, C.glow);
+      ctx.globalAlpha = 0.07; r(cx - gw, cy + YC * f / z, 2 * gw, (YF - YC) * f / z, C.glow);
+      ctx.globalAlpha = 1;
+    }
+  });
+  if (v.main) corrDark += ((nearTot ? 0.3 * (1 - nearLit / nearTot) : 0.15) - corrDark) * 0.25;
+}
+
+// ---- Escena 5: la calle de noche, vista desde la puerta ----
+const SKY = ["#07040f", "#0a0618", "#0d0820", "#110a28", "#160e30"];
+const SKYLINE = [[0,28,34],[28,20,22],[48,30,40],[78,16,26],[94,34,18],[128,22,30],[200,26,24],[226,18,38],[244,32,20],[276,22,32],[298,22,26]];
+const STARS2 = [[20,10],[44,24],[70,8],[96,30],[130,14],[150,36],[180,12],[200,26],[262,10],[290,28],[308,16],[60,40],[118,46]];
+function drawStreet(t) {
+  const cx = 160, hz = 88;
+  for (let i = 0; i < 5; i++) r(0, i * (hz / 5), W, hz / 5 + 1, SKY[i]);
+  ctx.globalAlpha = 0.04; r(204, 6, 48, 44, C.glow);
+  ctx.globalAlpha = 0.05; r(212, 12, 32, 32, C.glow);
+  ctx.globalAlpha = 0.07; r(218, 16, 20, 24, C.glow); ctx.globalAlpha = 1;
+  r(224, 20, 8, 12, C.moon); r(222, 22, 12, 8, C.moon);
+  STARS2.forEach((s2, i) => { if (((t / 500 + i) | 0) % 4) r(s2[0], s2[1], 1, 1, C.moon); });
+
+  // edificios al fondo, con alguna ventana prendida
+  SKYLINE.forEach((b, i) => {
+    r(b[0], hz - b[2], b[1], b[2], "#0f0a1c");
+    if (i % 2 === 0 && (((t / 1500 + i * 1.7) | 0) % 5) !== 0) r(b[0] + 4, hz - b[2] + 6, 3, 4, "#8c6bd6");
+    if (i % 3 === 0) r(b[0] + b[1] - 8, hz - b[2] + 14, 3, 4, "#cdb6ff");
+  });
+
+  // calle y veredas en perspectiva
+  for (let y = hz; y < H; y++) {
+    const d = y - hz, rw = d * 1.3;
+    r(0, y, W, 1, "#1b1230");
+    r(cx - rw, y, 2 * rw, 1, "#110b1e");
+    r(cx - rw - 1, y, 1, 1, "#2a1b45"); r(cx + rw, y, 1, 1, "#2a1b45");
+  }
+  ctx.globalAlpha = 0.25; r(0, hz - 4, W, 8, "#2a1b45"); ctx.globalAlpha = 1;
+  // líneas de la calle avanzando con s5p (igual que el pasillo de camilla.html)
+  for (let k = 0; k < 9; k++) {
+    const z = Math.max(0.45, 1.4 + k * 1.1 - s5p * 2.2);
+    r(cx - Math.max(1, 6 / z) / 2, hz + 85 / z, Math.max(1, 6 / z), Math.max(1, 12 / z), "#4a3577");
+  }
+
+  // farolas: una parpadea y una está muerta, avanzando suavemente con s5p
+  [[3, -1], [3, 1], [6, -1], [6, 1], [10, -1], [10, 1]].forEach((p, i) => {
+    const z = Math.max(0.7, p[0] - s5p * 2.2), sd = p[1];
+    const x = cx + sd * 150 / z, base = hz + 85 / z, top = hz - 105 / z;
+    const pw = Math.max(1, Math.round(4 / z));
+    r(x, top, pw, base - top, "#3a2d5c");
+    const hw = Math.max(3, 14 / z);
+    r(sd < 0 ? x : x - hw + pw, top, hw, Math.max(1, 4 / z), "#4a3d6b");
+    const dead = (z === 6 && sd === 1);
+    const on = !dead && Math.sin(t * 0.011 + i * 4.1) > (i === 2 ? -0.2 : -0.9);
+    if (on) {
+      const hx = sd < 0 ? x + hw / 2 : x - hw / 2 + pw;
+      ctx.globalAlpha = 0.05; r(hx - 44 / z, top - 12 / z, 88 / z, 110 / z, C.glow);
+      ctx.globalAlpha = 0.06; r(hx - 30 / z, top - 8 / z, 60 / z, 80 / z, C.glow);
+      ctx.globalAlpha = 0.08; r(hx - 16 / z, top - 4 / z, 32 / z, 50 / z, C.glow);
+      ctx.globalAlpha = 0.45; r(hx - 6 / z, top, 12 / z, Math.max(1, 4 / z), C.lamp);
+      ctx.globalAlpha = 0.14; r(x - 50 / z + sd * 10 / z, base - 2, 100 / z, Math.max(2, 10 / z), "#8c6bd6");
+      ctx.globalAlpha = 1;
+    }
+  });
+
+  // Pastero acercándose en la calle (primera persona): sprite de píxeles escalado con la distancia
+  if (pasteroDist > 0) {
+    const sc = 0.35 + pasteroDist * 1.15;
+    const ps = 1.7 * sc;
+    const sw = 24 * ps, sh = 38 * ps;
+    const feet = hz + 38 * sc;
+    const px = cx - sw / 2 + pasteroRecoil * 10;
+    const breathe = Math.round(Math.sin(t / 420) * ps * 0.6);
+    const py = feet - sh - pFist * 6 + breathe;
+    // sombra en el piso y luz de farola por detrás (contraluz)
+    ctx.globalAlpha = 0.45; r(px + 2 * ps, feet - ps, sw - 4 * ps, 2 * ps, "#07040d"); ctx.globalAlpha = 1;
+    const blink = (t % 3400) < 130;
+    drawSprite(blink ? PASTERO_FRONT_BLINK : PASTERO_FRONT, PAL_PASTERO, px, py, ps);
+    if (pasteroRecoil > 0.3) {   // destello al recibir el golpe
+      ctx.globalAlpha = Math.min(0.7, pasteroRecoil * 0.4);
+      drawSprite(PASTERO_FRONT, PAL_PASTERO, px, py, ps, false, "#e8d9ff");
+      ctx.globalAlpha = 1;
+    }
+    // cortapluma en la mano: la hoja brilla con la luz de la calle
+    const kx = px + 21.6 * ps, ky = py + 25.5 * ps;
+    r(kx, ky, Math.max(1, 1.4 * ps), 2.2 * ps, "#2a1b45");
+    r(kx + 0.2 * ps, ky - 4.5 * ps, Math.max(1, ps), 4.5 * ps, "#cdb6ff");
+    if (((t / 260) | 0) % 5 === 0) r(kx + 0.2 * ps, ky - 4.5 * ps, Math.max(1, ps), Math.max(1, ps), "#ffffff");
+    // humo del cigarro saliendo de la capucha
+    for (let i = 0; i < 4; i++) {
+      const k = ((t / 900 + i / 4) % 1);
+      ctx.globalAlpha = 0.25 * (1 - k);
+      r(px + (15 + Math.sin(k * 6 + i) * 2) * ps, py + (11 - k * 12) * ps, Math.max(1, ps * (1 + k)), Math.max(1, ps * (1 + k)), "#9d7bd8");
+    }
+    ctx.globalAlpha = 1;
+    if (((t / 500) | 0) % 2) r(px + 15.5 * ps, py + 11.2 * ps, Math.max(1, ps * 0.8), Math.max(1, ps * 0.8), "#c77dff");
+
+    // Puño del pastero lanzándose hacia la cámara
+    if (pFist > 0.05) {
+      const k = pFist;
+      const fw = 12 + k * 42;
+      drawSprite(FIST_PASTERO, PAL_PASTERO, cx + 18 - k * 40, hz + 10 - k * 18, fw / 10);
+    }
+  }
+
+  // Puño de F en primera persona (manga de la bata y la cinta del suero)
+  if (fFist > 0.05) {
+    const k = fFist;
+    const ps = 3.2 + k * 1.6;
+    drawSprite(FIST_F, PAL_F, 30 + k * 100, H - k * 100, ps);
+  }
+
+  // Chispas de impacto 1P
+  if (spark1p > 0.05) {
+    const s = Math.round(spark1p * 18);
+    r(cx - s, hz - 6, s * 2, 3, "#e8d9ff");
+    r(cx - 2, hz - 6 - s, 4, s * 2, "#c77dff");
+    r(cx - s * 0.7, hz - 6 - s * 0.7, 3, 3, "#e8d9ff"); r(cx + s * 0.7, hz - 6 + s * 0.6, 3, 3, "#e8d9ff");
+  }
+
+  // marco de la puerta solo antes de caminar
+  if (cSteps5 === 0) {
+    r(0, 0, W, 9, "#07040d"); r(0, 0, 10, H, "#07040d"); r(W - 10, 0, 10, H, "#07040d");
+    r(10, 9, W - 20, 1, C.frame2); r(10, 9, 1, H - 9, C.frame2); r(W - 11, 9, 1, H - 9, C.frame2);
+  }
+}
+
+// Escena 6: batalla por turnos vista lateral
+function drawTurnBattle(t) {
+  r(0, 0, W, 118, "#0a0620");
+  stars.forEach(s => r(s[0] * 8, s[1] * 2, 1, 1, C.moon));
+  r(112, 34, 10, 12, C.moon); r(110, 36, 14, 8, C.moon);
+  // edificios lejanos con ventanas
+  [[0,48,60],[54,42,46],[104,58,64],[170,50,52],[228,44,68],[278,42,50]].forEach((b, i) => {
+    r(b[0], 118 - b[2], b[1], b[2], "#160d2b");
+    for (let wy = 118 - b[2] + 6; wy < 80; wy += 9)
+      for (let wx = b[0] + 4; wx < b[0] + b[1] - 4; wx += 8)
+        if ((wx * 3 + wy * 5 + i) % 7 < 2) r(wx, wy, 3, 4, (wx + wy) % 3 ? "#4a3577" : "#8c6bd6");
+  });
+  // muro con grafitis y una reja de local cerrado
+  r(0, 80, W, 38, "#1d1336"); r(0, 80, W, 2, "#2a1b45");
+  for (let x = 0; x < W; x += 16) r(x, 82, 1, 36, "#170f2c");
+  r(196, 84, 54, 34, "#241539");
+  for (let x = 198; x < 250; x += 3) r(x, 84, 1, 34, "#33224f");
+  r(196, 84, 54, 2, "#4a3577");
+  // grafitis: letras gruesas a medio borrar
+  ctx.globalAlpha = 0.55;
+  r(18, 92, 4, 14, "#7a3cff"); r(22, 92, 6, 3, "#7a3cff"); r(22, 98, 6, 3, "#7a3cff"); r(28, 95, 3, 4, "#7a3cff");
+  r(36, 92, 4, 14, "#c77dff"); r(40, 103, 7, 3, "#c77dff");
+  r(52, 92, 10, 3, "#9d7bd8"); r(55, 92, 4, 14, "#9d7bd8");
+  r(118, 96, 22, 8, "#5a3a9a"); r(122, 98, 3, 4, "#e8d9ff"); r(132, 98, 3, 4, "#e8d9ff");
+  ctx.globalAlpha = 1;
+  // basurero y bolsas
+  r(268, 96, 30, 22, "#2a1b45"); r(266, 94, 34, 4, "#3b2a5e"); r(272, 100, 22, 1, "#1a1030");
+  r(300, 108, 12, 10, "#120924"); r(302, 106, 6, 3, "#120924");
+  // vereda con baldosas, solera y calle
+  r(0, 118, W, 62, "#1b1230");
+  r(0, 118, W, 2, "#4a3577");
+  for (let x = 0; x < W; x += 22) r(x, 120, 1, 26, "#150e27");
+  r(0, 132, W, 1, "#150e27");
+  r(0, 146, W, 4, "#2a1b45"); r(0, 150, W, 30, "#110b1e");
+  for (let x = 10; x < W; x += 40) r(x, 164, 18, 2, "#4a3577");
+  // farola central con cono de luz
+  r(158, 22, 4, 96, "#3a2d5c");
+  r(150, 20, 20, 4, "#4a3d6b"); r(154, 24, 12, 2, flickOn(t) ? C.lamp : C.lampOff);
+  if (flickOn(t)) {
+    ctx.globalAlpha = 0.07; r(118, 26, 84, 120, C.glow);
+    ctx.globalAlpha = 0.07; r(132, 26, 56, 120, C.glow); ctx.globalAlpha = 1;
+  }
+
+  // Barras de vida con nombres
+  ctx.font = "bold 8px 'Courier New', monospace"; ctx.textBaseline = "top";
+  ctx.fillStyle = "#e8d9ff"; ctx.fillText("F", 15, 22);
+  ctx.textAlign = "right"; ctx.fillText("PASTERO", 305, 22); ctx.textAlign = "left";
+  r(14, 10, 104, 10, "#120924"); r(15, 11, Math.max(0, Math.round(fHp)), 8, "#c77dff");
+  r(15, 11, Math.max(0, Math.round(fHp)), 2, "#e8d9ff");
+  r(14, 10, 104, 1, "#9d7bd8"); r(14, 19, 104, 1, "#9d7bd8");
+  r(202, 10, 104, 10, "#120924"); r(203 + (100 - Math.max(0, Math.round(pHp))), 11, Math.max(0, Math.round(pHp)), 8, "#7a3cff");
+  r(203 + (100 - Math.max(0, Math.round(pHp))), 11, Math.max(0, Math.round(pHp)), 2, "#b392ec");
+  r(202, 10, 104, 1, "#9d7bd8"); r(202, 19, 104, 1, "#9d7bd8");
+
+  // ---- F (izquierda), bata de hospital ----
+  const fx = Math.round(58 + fLunge * 138) - 8;
+  const fTop = 118 - F_SIDE.length * 2 + 4 + (Math.floor(t / 350) % 2);
+  ctx.globalAlpha = 0.45; r(fx + 4, 120, 30, 3, "#07040d"); ctx.globalAlpha = 1;
+  if (fCharge > 0.05) {
+    ctx.globalAlpha = 0.35 * fCharge;
+    r(fx - 6, fTop - 6, 48, 74, "#c77dff");
+    ctx.globalAlpha = 0.5 * fCharge;
+    for (let i = 0; i < 6; i++) r(fx + ((t / 30 + i * 17) % 44) - 4, fTop + 64 - ((t / 12 + i * 23) % 70), 2, 4, "#e8d9ff");
+    ctx.globalAlpha = 1;
+  }
+  drawSprite(F_SIDE, PAL_F, fx, fTop, 2);
+  if (fLunge > 0.2 || fCharge > 0.2) {   // brazo estirado con el puño
+    r(fx + 24, fTop + 32, 12, 5, SKIN_COLOR); r(fx + 34, fTop + 30, 6, 8, SKIN_COLOR);
+    r(fx + 34, fTop + 30, 6, 1, "#120924"); r(fx + 28, fTop + 33, 3, 2, C.tape);
+  }
+  if (fGuard) {   // guardia: brazos arriba y un brillo tenue
+    r(fx + 22, fTop + 14, 6, 14, SKIN_COLOR); r(fx + 22, fTop + 14, 6, 1, "#120924");
+    ctx.globalAlpha = 0.25 + Math.sin(t / 120) * 0.1; r(fx + 28, fTop - 2, 3, 66, "#c77dff"); ctx.globalAlpha = 1;
+  }
+  if (spark2d && spark2d.x < 120) {   // F recibe el golpe: parpadea en blanco
+    ctx.globalAlpha = Math.min(0.75, spark2d.life * 0.7);
+    drawSprite(F_SIDE, PAL_F, fx, fTop, 2, false, "#e8d9ff"); ctx.globalAlpha = 1;
+  }
+
+  // ---- Pastero (derecha), de perfil; al huir se da vuelta ----
+  const px = Math.round(236 - pLunge * 138 + pFlee * 110) - 10;
+  const pTop = 118 - PASTERO_SIDE.length * 2 + 4 + (Math.floor((t + 180) / 320) % 2);
+  const huye = pFlee > 0.02;
+  ctx.globalAlpha = 0.45; r(px + 2, 120, 32, 3, "#07040d"); ctx.globalAlpha = 1;
+  drawSprite(PASTERO_SIDE, PAL_PASTERO, px, pTop, 2, huye);
+  if (pSmoke > 0.02) {   // antenazo: la pipa de antena en la boca y la punta encendida
+    const mx = px + 2, my = pTop + 18;
+    r(mx - 20, my, 20, 2, "#cdb6ff"); r(mx - 20, my, 20, 1, "#e8d9ff");
+    r(mx - 22, my - 1, 3, 4, ((t / 90) | 0) % 2 ? "#ff9dff" : "#ffe066");
+    r(mx - 24, my + 4, 4, 4, "#ffe066");
+  }
+  humo6.forEach(h => {
+    ctx.globalAlpha = Math.min(0.5, h.life / 120 * 0.55);
+    ctx.fillStyle = "#b392ec"; ctx.beginPath(); ctx.arc(h.x, h.y, h.r, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#e8d9ff"; ctx.beginPath(); ctx.arc(h.x - h.r * 0.3, h.y - h.r * 0.3, h.r * 0.45, 0, Math.PI * 2); ctx.fill();
+  });
+  ctx.globalAlpha = 1;
+  if (pBuff && ((t / 70) | 0) % 2) { ctx.globalAlpha = 0.3; drawSprite(PASTERO_SIDE, PAL_PASTERO, px + 1, pTop, 2, huye, "#ff4dff"); ctx.globalAlpha = 1; }
+  if (pLunge > 0.2) {   // estocada con el cortapluma
+    r(px - 2, pTop + 28, 8, 5, "#8f6fa0");
+    r(px - 4, pTop + 29, 3, 3, "#2a1b45");
+    r(px - 14, pTop + 30, 10, 1, "#e8d9ff"); r(px - 13, pTop + 29, 8, 1, "#cdb6ff");
+  } else if (!huye) {
+    r(px + 2, pTop + 36, 2, 6, "#cdb6ff");   // la hoja asoma junto a la mano
+  }
+  if (spark2d && spark2d.x >= 120) {   // recibe el golpe: parpadea en blanco
+    ctx.globalAlpha = Math.min(0.75, spark2d.life * 0.7);
+    drawSprite(PASTERO_SIDE, PAL_PASTERO, px, pTop, 2, huye, "#e8d9ff"); ctx.globalAlpha = 1;
+  }
+  if (pHp < 40 && !huye) {   // sudando, cansado
+    if (((t / 300) | 0) % 3 === 0) r(px + 6, pTop + 6 + ((t / 40) % 10), 1, 2, "#cdb6ff");
+  }
+
+  // Proyectil Hadouken morado (habilidad ???)
+  if (hadouken) {
+    const hx = Math.round(hadouken.x), hy = Math.round(hadouken.y);
+    ctx.globalAlpha = 0.35; r(hx - 30, hy - 6, 34, 12, "#9d7bd8"); ctx.globalAlpha = 1;
+    r(hx - 10, hy - 8, 20, 16, "#c77dff");
+    r(hx - 5, hy - 4, 12, 8, "#e8d9ff");
+    r(hx + 6, hy - 2, 4, 4, "#ffffff");
+  }
+
+  // Explosión / impacto lateral
+  if (spark2d && spark2d.life > 0) {
+    const s = Math.round(spark2d.life * 20);
+    r(spark2d.x - s, spark2d.y - 2, s * 2, 4, "#e8d9ff");
+    r(spark2d.x - 2, spark2d.y - s, 4, s * 2, "#c77dff");
+    r(spark2d.x - s * 0.6, spark2d.y - s * 0.6, 3, 3, "#e8d9ff");
+    r(spark2d.x + s * 0.6, spark2d.y + s * 0.5, 3, 3, "#e8d9ff");
+  }
+}
+function flickOn(t) { return Math.sin(t * 0.009) > -0.85 || Math.sin(t * 0.031) > 0.2; }
+
+// Cartel de píxeles pegado a la pared del fondo (crece al acercarte)
+function drawSign(text, gw, widthUnits, ew, topY, cx) {
+  const ks = widthUnits * ew / gw;
+  ctx.save();
+  ctx.translate(cx - (gw / 2) * ks, topY);
+  ctx.scale(ks, ks);
+  ctx.fillStyle = "#120a1f"; ctx.fillRect(-2, -2, gw + 4, 10);
+  ctx.fillStyle = C.lamp;
+  text.split("").forEach((ch, i) => {
+    const g = GLYPHS[ch === "Ó" ? "O" : ch];
+    for (let ry = 0; ry < 5; ry++) for (let rx = 0; rx < 3; rx++)
+      if (g[ry][rx] === "1") ctx.fillRect(i * 4 + rx, 1 + ry, 1, 1);
+    if (ch === "Ó") ctx.fillRect(i * 4 + 2, 0, 1, 1);
+  });
+  ctx.restore();
+}
+
+// ---- Dibujo general ----
+function draw(t) {
+  if (t > dropUntil && Math.random() < 0.012) dropUntil = t + 150 + Math.random() * 350;
+  flick = t < dropUntil ? 0.15 : 0.85 + Math.sin(t * 0.04) * 0.1;
+  const beatIdx = Math.floor(t / 1100);
+  if (beatIdx !== lastBeat) { lastBeat = beatIdx; beep(); }
+  if (scene >= 3) flick = 1;   // en el pasillo mandan las luces del techo
+  dp += (dTarget - dp) * 0.08;
+  cdp += (cTarget - cdp) * 0.08;
+  cdp4 += (cTarget4 - cdp4) * 0.08;
+  extraDark += (extraDarkTarget - extraDark) * 0.03;
+  stepBob *= 0.85; hitShake *= 0.8; hitFlash *= 0.85;
+
+  r(0, 0, W, H, C.bg);
+  const sx = Math.round(Math.sin(t / 1300)), sy = Math.round(Math.sin(t / 900));
+  if (scene === 2) {
+    ctx.save(); ctx.translate(sx, sy + Math.round(stepBob));
+    drawDoorView(t);
+    ctx.restore();
+  } else if (scene === 5) {
+    const jx = hitShake > 0.5 ? (Math.random() < 0.5 ? -1 : 1) * Math.round(hitShake) : 0;
+    s5p += (s5Target - s5p) * 0.08;
+    pasteroDist = s5p;
+    pasteroRecoil *= 0.85; fFist *= 0.82; pFist *= 0.82; spark1p *= 0.8;
+    ctx.save(); ctx.translate(sx + jx, sy + Math.round(stepBob)); drawStreet(t); ctx.restore();
+  } else if (scene === 6) {
+    const jx = hitShake > 0.5 ? (Math.random() < 0.5 ? -1 : 1) * Math.round(hitShake) : 0;
+    fLunge *= 0.84; pLunge *= 0.84; fCharge *= 0.9;
+    humo6.forEach(h => { h.x += h.vx; h.y += h.vy; h.r += 0.1; h.life--; }); humo6 = humo6.filter(h => h.life > 0);
+    if (spark2d) { spark2d.life *= 0.82; if (spark2d.life < 0.05) spark2d = null; }
+    ctx.save(); ctx.translate(jx, 0); drawTurnBattle(t); ctx.restore();
+  } else if (scene >= 3) {
+    const jx = hitShake > 0.5 ? (Math.random() < 0.5 ? -1 : 1) * Math.round(hitShake) : 0;
+    const bx = sx + jx, by = sy + Math.round(stepBob), off = Math.round(panA * W);
+    if (scene === 3) {
+      ctx.save(); ctx.translate(bx - off, by); drawCorridor(t, viewFwd()); ctx.restore();
+      if (panA > 0) { ctx.save(); ctx.translate(bx + W - off, by); drawCorridor(t, viewBack()); ctx.restore(); }
+    } else {
+      ctx.save(); ctx.translate(bx, by); drawCorridor(t, viewBack()); ctx.restore();
+    }
+  } else {
+    const e = sp * sp * (3 - 2 * sp);
+    ctx.save(); ctx.translate(sx, sy - Math.round(e * H));
+    if (e < 1) drawLying(t);
+    ctx.restore();
+    if (e > 0) { ctx.save(); ctx.translate(sx, sy + Math.round((1 - e) * H)); drawRoom(t); ctx.restore(); }
+  }
+
+  ctx.globalAlpha = Math.min(0.9, 0.42 + (1 - flick) * 0.25 + extraDark + (scene >= 3 ? corrDark : 0)); r(0, 0, W, H, "#04020a"); ctx.globalAlpha = 1;
+  ctx.globalAlpha = 0.05 + Math.sin(t / 1500) * 0.025; r(0, 0, W, H, C.tint); ctx.globalAlpha = 1;
+  if (t < distortUntil) distorsion(t, Math.min(1, (distortUntil - t) / 900));
+  ctx.fillStyle = vignette; ctx.fillRect(0, 0, W, H);
+  if (exitA > 0) { ctx.globalAlpha = exitA; r(0, 0, W, H, "#d9c8ff"); ctx.globalAlpha = 1; }   // la luz de la salida
+
+  const cover = 1 - lid;
+  if (cover > 0) {
+    const th = Math.ceil(cover * H / 2);
+    r(0, 0, W, th, "#07040d");
+    r(0, H - th, W, th, "#07040d");
+    for (let x = 0; x < W; x += 2) { r(x, th, 1, 1, "#07040d"); r(x + 1, H - th - 1, 1, 1, "#07040d"); }
+  }
+}
+
+// ---- Pensamientos ----
+function showThought(text) {
+  clearInterval(typing);
+  fullText = text; thoughtEl.textContent = "";
+  let i = 0;
+  typing = setInterval(() => {
+    thoughtEl.textContent = fullText.slice(0, ++i);
+    if (fullText[i - 1] !== " ") tick(fullText[i - 1]);
+    if (i >= fullText.length) { clearInterval(typing); typing = null; }
+  }, 35);
+}
+function setHint(s) { hintEl.textContent = s; }
+
+// Cola de pensamientos: ENTER los va pasando; al terminar se llama a "done"
+function startQueue(list, done) {
+  state = "pensando"; queue = list; queueIdx = 0; onQueueDone = done;
+  showThought(queue[0]); setHint("ENTER — seguir");
+}
+function advanceQueue() {
+  if (typing) { clearInterval(typing); typing = null; thoughtEl.textContent = fullText; return; }
+  queueIdx++;
+  if (queueIdx >= queue.length) {
+    thoughtEl.textContent = ""; setHint("");
+    const d = onQueueDone; onQueueDone = null;
+    if (d) d();
+    return;
+  }
+  showThought(queue[queueIdx]);
+}
+
+// ---- Animación simple por tiempo ----
+function animate(ms, fn, done) {
+  const t0 = performance.now();
+  (function step(now) {
+    const k = Math.min(1, (now - t0) / ms);
+    fn(k);
+    if (k < 1) requestAnimationFrame(step); else if (done) done();
+  })(t0);
+}
+
+// ---- Flujo de la escena 1 → escena 2 ----
+function abrirOjos() {
+  state = "abriendo"; setHint("");
+  animate(2200, k => {
+    lid = Math.min(1, Math.max(0, k * k * (3 - 2 * k) + Math.sin(k * 20) * 0.04 * (1 - k)));
+  }, () => {
+    lid = 1;
+    startQueue(THOUGHTS, () => { state = "listo"; setHint("ESPACIO — incorporarte"); });
+  });
+}
+function incorporarse() {
+  state = "fin"; setHint("");
+  animate(1800, k => { sp = k; }, () => setTimeout(irALaPuerta, 700));
+}
+function irALaPuerta() {
+  state = "giro";
+  animate(1400, k => {
+    lid = k < 0.4 ? 1 - k / 0.4 : (k - 0.4) / 0.6;   // parpadeo: cierras y vuelves a abrir
+    if (k >= 0.4 && scene !== 2) scene = 2;
+  }, () => { lid = 1; state = "caminando"; setHint("ESPACIO — avanzar"); });
+}
+function caminar() {
+  steps++;
+  dTarget = steps / DOOR_STEPS;
+  stepBob = 3;
+  footstep();
+  if (STEP_THOUGHTS[steps]) {
+    const txt = STEP_THOUGHTS[steps];
+    showThought(txt);
+    setTimeout(() => { if (fullText === txt && !typing) thoughtEl.textContent = ""; }, 2800);
+  }
+  if (steps >= DOOR_STEPS) {
+    state = "esperando"; setHint("");
+    setTimeout(mostrarEleccion, 1100);
+  }
+}
+function mostrarEleccion() {
+  thoughtEl.textContent = "";
+  state = "eleccion"; selected = 0; pintarEleccion();
+  choicesEl.style.display = "block";
+  setHint("↑ ↓ — elegir    ENTER — confirmar");
+}
+function pintarEleccion() { optEls.forEach((el, i) => el.classList.toggle("sel", i === selected)); }
+function confirmarEleccion(i) {
+  if (state !== "eleccion") return;
+  chosen = i; state = "respuesta";
+  choicesEl.style.display = "none"; setHint("");
+  const c = CHOICES[i];
+  if (c.abre) {
+    creak();
+    animate(1600, k => { openA = k; }, () => startQueue(c.thoughts, terminarEscena));
+  } else {
+    extraDarkTarget = 0.3;                       // se oscurece todo
+    dropUntil = performance.now() + 1200;        // la lámpara se apaga un rato
+    setTimeout(() => startQueue(c.thoughts, terminarEscena), 900);
+  }
+}
+// Fin de la escena 2 → parpadeas y apareces en el pasillo del hospital
+function terminarEscena() {
+  state = "giro3"; setHint("");
+  extraDarkTarget = 0.05; openA = 0;
+  animate(1800, k => {
+    lid = k < 0.5 ? 1 - k / 0.5 : (k - 0.5) / 0.5;
+    if (k >= 0.5 && scene !== 3) scene = 3;
+  }, () => { lid = 1; state = "caminando3"; setHint("ESPACIO — avanzar"); });
+}
+function caminar3() {
+  cSteps++;
+  cTarget = cSteps / N3;
+  stepBob = 3;
+  footstep();
+  if (cSteps === 3) blackoutUntil = performance.now() + 1800;   // apagón
+  if (cSteps === 4) startHammer();                              // empiezan los martillazos
+  if (S3_THOUGHTS[cSteps]) {
+    const txt = S3_THOUGHTS[cSteps];
+    showThought(txt);
+    setTimeout(() => { if (fullText === txt && !typing) thoughtEl.textContent = ""; }, 2800);
+  }
+  if (cSteps >= N3) {
+    state = "esperando3"; setHint("");
+    setTimeout(() => startQueue(ARRIVAL, () => { state = "listo3"; setHint("ESPACIO — seguir caminando"); }), 1200);
+  }
+}
+// "Lo ignoro": te das la vuelta y la salida estaba atrás (los golpes siguen sonando, más lejos)
+function seguirCaminando() {
+  state = "giro4"; setHint("");
+  animate(2400, k => { panA = k * k * (3 - 2 * k); }, () => {
+    scene = 4; panA = 0;
+    startQueue(TURN_THOUGHTS, () => { state = "caminando4"; setHint("ESPACIO — avanzar"); });
+  });
+}
+function caminar4() {
+  cSteps4++;
+  cTarget4 = cSteps4 / N4;
+  stepBob = 3;
+  footstep();
+  if (cSteps4 >= N4) { state = "llegando"; setHint(""); setTimeout(salir, 1000); }
+}
+function punchSound() {
+  if (!actx) return;
+  try {
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = "triangle";
+    o.frequency.setValueAtTime(160, actx.currentTime);
+    o.frequency.exponentialRampToValueAtTime(42, actx.currentTime + 0.14);
+    g.gain.setValueAtTime(0.2, actx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime + 0.15);
+    o.connect(g); g.connect(actx.destination);
+    o.start(); o.stop(actx.currentTime + 0.15);
+  } catch (e) {}
+}
+
+// Abres la puerta: las hojas giran, un parpadeo y estás en la calle oscura
+function salir() {
+  creak();
+  animate(1800, k => { openD = k; }, () => setTimeout(() => {
+    animate(1200, k => {
+      lid = k < 0.5 ? 1 - k / 0.5 : (k - 0.5) / 0.5;
+      if (k >= 0.5 && scene !== 5) { scene = 5; stopHammer(); startWind(); }
+    }, () => {
+      state = "caminando5";
+      setHint("ESPACIO — caminar por la calle");
+    });
+  }, 900));
+}
+
+function caminar5() {
+  cSteps5++;
+  s5Target = cSteps5 / 4;
+  stepBob = 3;
+  footstep();
+  if (cSteps5 >= 4) {
+    state = "pastero_intro";
+    setHint("");
+    startQueue([
+      "¡Eh, compadre! Suelta el teléfono y la billetera.",
+      "¿Qué…? Acabo de salir del hospital.",
+      "No me importa. Pasa todo o te pego."
+    ], iniciarPelea1P);
+  }
+}
+
+function iniciarPelea1P() {
+  state = "pelea1p";
+  brawlCount = 0;
+  selected = 0;
+  choicesEl.querySelector(".q").textContent = "¡Te intenta asaltar!";
+  optEls[0].textContent = "Golpear";
+  optEls[1].textContent = "Esquivar";
+  choicesEl.style.display = "block";
+  pintarEleccion();
+  setHint("W/S o 1/2 — elegir   •   ENTER — actuar");
+}
+
+function energySound() {
+  if (!actx) return;
+  try {
+    const now = actx.currentTime;
+    // Carga ascendente + disparo tipo Hadouken
+    const o1 = actx.createOscillator(), g1 = actx.createGain();
+    o1.type = "sawtooth";
+    o1.frequency.setValueAtTime(160, now);
+    o1.frequency.exponentialRampToValueAtTime(540, now + 0.18);
+    o1.frequency.exponentialRampToValueAtTime(180, now + 0.45);
+    g1.gain.setValueAtTime(0.16, now);
+    g1.gain.exponentialRampToValueAtTime(0.0001, now + 0.46);
+    o1.connect(g1); g1.connect(actx.destination);
+    o1.start(now); o1.stop(now + 0.46);
+
+    // Ráfaga de energía (ruido filtrado)
+    const buf = actx.createBuffer(1, actx.sampleRate * 0.35, actx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    const ns = actx.createBufferSource(), f = actx.createBiquadFilter(), g2 = actx.createGain();
+    ns.buffer = buf; f.type = "bandpass";
+    f.frequency.setValueAtTime(900, now + 0.15);
+    f.frequency.exponentialRampToValueAtTime(280, now + 0.48);
+    g2.gain.setValueAtTime(0.001, now);
+    g2.gain.linearRampToValueAtTime(0.22, now + 0.18);
+    g2.gain.exponentialRampToValueAtTime(0.0001, now + 0.5);
+    ns.connect(f); f.connect(g2); g2.connect(actx.destination);
+    ns.start(now); ns.stop(now + 0.5);
+  } catch (e) {}
+}
+
+function resolverPelea1P(idx) {
+  choicesEl.style.display = "none";
+  state = "pelea1p_anim";
+  brawlCount++;
+  if (idx === 0) {
+    fFist = 1;
+    setTimeout(() => {
+      punchSound(); pasteroRecoil = 1.6; spark1p = 1; hitFlash = 0.6; pHp -= 12;
+      showThought("¡Le conectas un golpe!");
+    }, 110);
+  } else {
+    showThought("Esquivas por poco.");
+  }
+  setTimeout(() => {
+    pFist = 1;
+    setTimeout(() => {
+      punchSound(); hitShake = 6; hitFlash = 0.8; fHp -= 15;
+      showThought("¡El pastero te devuelve el golpe!");
+    }, 120);
+    setTimeout(() => {
+      if (brawlCount >= 2) {
+        thoughtEl.textContent = "";
+        startQueue(["Esto va en serio…"], iniciarPeleaTurnos);
+      } else {
+        thoughtEl.textContent = "";
+        state = "pelea1p";
+        choicesEl.style.display = "block";
+        pintarEleccion();
+      }
+    }, 1050);
+  }, 750);
+}
+
+const B_MOVES = [
+  { name: "Golpe rápido", run: (done) => {
+    const dmg = 24 + Math.floor(Math.random() * 6);
+    fLunge = 1;
+    setTimeout(() => {
+      punchSound(); hitFlash = 0.5; spark2d = { x: 236, y: 98, life: 1 };
+      pHp = Math.max(0, pHp - dmg);
+      showThought(`Golpe rápido: -${dmg} HP al pastero.`);
+      setTimeout(done, 800);
+    }, 140);
+  }},
+  { name: "Patada fuerte", run: (done) => {
+    fLunge = 1;
+    setTimeout(() => {
+      if (Math.random() < 0.78) {
+        const dmg = 36 + Math.floor(Math.random() * 7);
+        punchSound(); hitShake = 4; hitFlash = 0.8; spark2d = { x: 236, y: 96, life: 1.2 };
+        pHp = Math.max(0, pHp - dmg);
+        showThought(`¡Patada fuerte! -${dmg} HP.`);
+      } else {
+        showThought("Fallaste la patada…");
+      }
+      setTimeout(done, 850);
+    }, 150);
+  }},
+  { name: "Cubrirse", run: (done) => {
+    fGuard = true; fHp = Math.min(100, fHp + 10);
+    showThought("Te cubres y recuperas +10 HP.");
+    setTimeout(done, 800);
+  }},
+  { name: "Hadouken", run: (done) => {
+    fCharge = 1;
+    energySound();
+    showThought("¡Ha-dou-ken!");
+    setTimeout(() => {
+      hadouken = { x: 84, y: 100 };
+      animate(420, k => {
+        if (hadouken) hadouken.x = 84 + k * 150;
+      }, () => {
+        hadouken = null;
+        punchSound(); hitShake = 7; hitFlash = 1; spark2d = { x: 238, y: 100, life: 1.5 };
+        const dmg = 45 + Math.floor(Math.random() * 10);
+        pHp = Math.max(0, pHp - dmg);
+        showThought(`¡HADOUKEN MORADO! -${dmg} HP.`);
+        setTimeout(done, 900);
+      });
+    }, 320);
+  }}
+];
+
+function renderBattleMenu() {
+  battleMenuEl.innerHTML = B_MOVES.map((m, i) =>
+    `<span class="b-opt${i === bSel ? " sel" : ""}" data-bi="${i}">${m.name}</span>`
+  ).join("");
+  battleMenuEl.querySelectorAll(".b-opt").forEach((el, i) => {
+    el.addEventListener("pointerdown", ev => {
+      ev.stopPropagation();
+      bSel = i; renderBattleMenu(); ejecutarTurno(i);
+    });
+  });
+}
+
+function iniciarPeleaTurnos() {
+  setHint("");
+  animate(900, k => {
+    lid = k < 0.5 ? 1 - k / 0.5 : (k - 0.5) / 0.5;
+    if (k >= 0.5 && scene !== 6) scene = 6;
+  }, () => {
+    state = "pelea_turnos";
+    bSel = 0; bBusy = false;
+    battleMenuEl.style.display = "block";
+    renderBattleMenu();
+    setHint("A/D o ←/→ — elegir   •   ENTER — atacar");
+  });
+}
+
+function ejecutarTurno(idx) {
+  if (bBusy || state !== "pelea_turnos") return;
+  bBusy = true;
+  fGuard = false;
+  battleMenuEl.style.display = "none";
+  B_MOVES[idx].run(() => {
+    if (pHp <= 0) {
+      animate(900, k => { pFlee = k; }, () => {
+        startQueue(["El pastero salió corriendo.", "Tengo que seguir avanzando…"], () => {
+          killAudio(1.6);
+          animate(1400, k => { lid = 1 - k; }, terminarCapitulo);
+        });
+      });
+      return;
+    }
+    // A veces, en vez de pegar, el pastero se pega un antenazo: recupera vida, queda envalentonado
+    // y el humo te distorsiona la vista unos segundos
+    if (usoAntena < 2 && !pBuff && (pHp < 65 || Math.random() < 0.25)) { turnoAntenazo(); return; }
+    // Turno del pastero con animación de golpe
+    pLunge = 1;
+    setTimeout(() => {
+      punchSound(); hitShake = 5; hitFlash = 0.7; spark2d = { x: 74, y: 98, life: 1 };
+      const raw = 17 + Math.floor(Math.random() * 7) + (pBuff ? 9 : 0);
+      pBuff = false;
+      const dmg = fGuard ? Math.max(4, Math.round(raw * 0.35)) : raw;
+      fHp = Math.max(0, fHp - dmg);
+      showThought(`El pastero ataca: -${dmg} HP.`);
+
+      setTimeout(() => {
+        if (fHp <= 0) {
+          fHp = 35;
+          showThought("No puedo caer aquí… (+35 HP)");
+        } else {
+          thoughtEl.textContent = "";
+        }
+        bBusy = false;
+        battleMenuEl.style.display = "block";
+        renderBattleMenu();
+      }, 900);
+    }, 140);
+  });
+}
+function turnoAntenazo() {
+  usoAntena++;
+  showThought("El pastero se pega un antenazo…");
+  noiseBurst(0.05, "highpass", 4000, 0.3);
+  setTimeout(() => noiseBurst(0.9, "bandpass", 700, 0.3), 150);
+  animate(1300, k => { pSmoke = k < 0.85 ? 1 : (1 - k) / 0.15; }, () => {
+    pSmoke = 0;
+    for (let i = 0; i < 9; i++) humo6.push({ x: 222, y: 92 + (i - 4) * 3, vx: -(1.6 + Math.random() * 0.9), vy: (Math.random() - 0.5) * 0.4, r: 4 + Math.random() * 5, life: 120 });
+    pHp = Math.min(100, pHp + 15); pBuff = true;
+    setTimeout(() => {
+      distortUntil = performance.now() + 5500;
+      showThought("*cof cof* El humo te llega a la cara. Todo da vueltas… (+15 HP al pastero)");
+      setTimeout(() => { bBusy = false; battleMenuEl.style.display = "block"; renderBattleMenu(); }, 1500);
+    }, 700);
+  });
+}
+function terminarCapitulo() {
+  window.dispatchEvent(new CustomEvent("capitulo:fin", { detail: { capitulo: 1, eleccion: chosen } }));
+  if (NEXT_URL) location.href = NEXT_URL;
+}
+
+// ---- Entradas del jugador ----
+function onSpace() {
+  startAudio();
+  if (state === "cerrado") abrirOjos();
+  else if (state === "listo") incorporarse();
+  else if (state === "caminando") caminar();
+  else if (state === "caminando3") caminar3();
+  else if (state === "listo3") seguirCaminando();
+  else if (state === "caminando4") caminar4();
+  else if (state === "caminando5") caminar5();
+}
+function onEnter() {
+  startAudio();
+  if (state === "pensando") advanceQueue();
+  else if (state === "eleccion") confirmarEleccion(selected);
+  else if (state === "pelea1p") resolverPelea1P(selected);
+  else if (state === "pelea_turnos") ejecutarTurno(bSel);
+}
+
+addEventListener("keydown", e => {
+  if (e.repeat) return;
+  if (state === "eleccion" || state === "pelea1p") {
+    if (e.code === "ArrowUp" || e.code === "KeyW") { e.preventDefault(); selected = (selected + CHOICES.length - 1) % CHOICES.length; pintarEleccion(); return; }
+    if (e.code === "ArrowDown" || e.code === "KeyS") { e.preventDefault(); selected = (selected + 1) % CHOICES.length; pintarEleccion(); return; }
+    if (e.code === "Digit1") { selected = 0; pintarEleccion(); return; }
+    if (e.code === "Digit2") { selected = 1; pintarEleccion(); return; }
+  }
+  if (state === "pelea_turnos" && !bBusy) {
+    if (e.code === "ArrowLeft" || e.code === "KeyA") { e.preventDefault(); bSel = (bSel + B_MOVES.length - 1) % B_MOVES.length; renderBattleMenu(); return; }
+    if (e.code === "ArrowRight" || e.code === "KeyD") { e.preventDefault(); bSel = (bSel + 1) % B_MOVES.length; renderBattleMenu(); return; }
+    if (e.code === "Digit1") { bSel = 0; renderBattleMenu(); ejecutarTurno(0); return; }
+    if (e.code === "Digit2") { bSel = 1; renderBattleMenu(); ejecutarTurno(1); return; }
+    if (e.code === "Digit3") { bSel = 2; renderBattleMenu(); ejecutarTurno(2); return; }
+    if (e.code === "Digit4") { bSel = 3; renderBattleMenu(); ejecutarTurno(3); return; }
+  }
+  if (e.code === "Space") { e.preventDefault(); onSpace(); }
+  else if (e.code === "Enter") { e.preventDefault(); onEnter(); }
+});
+optEls.forEach((el, i) => {
+  el.addEventListener("pointerdown", ev => {
+    ev.stopPropagation();
+    selected = i; pintarEleccion();
+    if (state === "eleccion") confirmarEleccion(i);
+    else if (state === "pelea1p") resolverPelea1P(i);
+  });
+});
+addEventListener("pointerdown", () => {
+  if (state === "eleccion" || state === "pelea1p" || state === "pelea_turnos") return;
+  if (state === "pensando") onEnter(); else onSpace();
+});
+
+CHOICES.forEach((c, i) => { optEls[i].textContent = c.label; });
+setHint("ESPACIO — abrir los ojos");
+function mainLoop(t) { lastFrame = performance.now(); draw(t); requestAnimationFrame(mainLoop); }
+lastFrame = performance.now();
+requestAnimationFrame(mainLoop);
+
+// Si la página se cierra, se oculta o deja de dibujarse, el sonido se pausa o se apaga
+addEventListener("pagehide", () => killAudio(0));
+addEventListener("beforeunload", () => killAudio(0));
+document.addEventListener("visibilitychange", syncAudio);
+if ("IntersectionObserver" in window) {
+  new IntersectionObserver(es => { stageVisible = es[0].isIntersecting; syncAudio(); }).observe(document.getElementById("stage"));
+}
+setInterval(syncAudio, 300);
+</script>
+</body>
+</html>

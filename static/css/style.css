@@ -1,189 +1,244 @@
-/* Contenedor principal centrado */
-.personajes-container {
-    max-width: 800px;
-    margin: 0 auto;
-    padding: 24px;
-    font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+/* Purple Adventure – Estética retro CRT morada (alineada con camilla.html) */
+:root {
+    --bg-void: #07040d;
+    --bg-panel: #0c0716;
+    --bg-card: #1a1030;
+    --bg-card-hover: #241539;
+    --border-dim: #4a3577;
+    --border-bright: #9d7bd8;
+    --accent: #c77dff;
+    --text-main: #e8d9ff;
+    --text-muted: #9d7bd8;
+    --shadow-purple: #2a1b45;
 }
 
-/* Cuadrícula responsiva (1 columna en móvil, 2 en pantallas medianas) */
-.personajes-grid {
-    display: grid;
-    grid-template-columns: 1fr;
-    gap: 24px;
+* {
+    box-sizing: border-box;
 }
 
-@media (min-width: 640px) {
-    .personajes-grid {
-        grid-template-columns: repeat(2, 1fr);
-    }
+html, body {
+    margin: 0;
+    min-height: 100%;
+    background: var(--bg-void);
+    color: var(--text-main);
+    font-family: "Courier New", monospace;
+    letter-spacing: 0.04em;
 }
 
-/* Tarjeta individual */
-.personaje-card {
-    background-color: #ffffff;
-    border-radius: 12px;
-    box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+.scanlines {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 50;
+    mix-blend-mode: multiply;
+    background: repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.22) 0 1px, transparent 1px 3px);
+}
+
+.vignette {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 40;
+    background: radial-gradient(circle at 50% 45%, rgba(4, 2, 9, 0) 40%, rgba(4, 2, 9, 0.78) 100%);
+}
+
+.pa-screen {
+    position: relative;
+    z-index: 10;
+    min-height: 100vh;
     display: flex;
+    flex-direction: column;
     align-items: center;
-    padding: 16px;
-    border: 1px solid #f3f4f6;
-    transition: transform 0.2s ease, box-shadow 0.2s ease;
-}
-
-.personaje-card:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
-}
-
-/* Imagen circular del personaje */
-.personaje-img {
-    width: 64px;
-    height: 64px;
-    border-radius: 50%;
-    object-fit: cover;
-    border: 2px solid #6366f1; /* Color índigo */
-    box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
-    flex-shrink: 0;
-}
-
-/* Contenedor del texto */
-.personaje-info {
-    margin-left: 16px;
-}
-
-/* Nombre del personaje */
-.personaje-nombre {
-    font-size: 1.125rem;
-    font-weight: 700;
-    color: #1f2937;
-    text-transform: capitalize;
-    margin: 0;
-}
-/* ---------- Selección lineal de personajes (carrusel) ---------- */
-.seleccion-body {
-    margin: 0;
-    background: #f5f6fb;
-}
-
-.seleccion {
+    justify-content: center;
+    padding: 24px 16px;
     text-align: center;
 }
 
-.seleccion-titulo {
-    color: #4f46e5;
-    margin-bottom: 24px;
+.pa-title {
+    margin: 0 0 6px;
+    font-size: clamp(1.6rem, 4vw, 2.5rem);
+    color: var(--text-main);
+    text-transform: uppercase;
+    letter-spacing: 0.14em;
+    text-shadow: 2px 2px 0 var(--shadow-purple), 0 0 14px rgba(199, 125, 255, 0.35);
 }
 
-.carrusel {
+.pa-subtitle {
+    margin: 0 0 28px;
+    font-size: clamp(0.9rem, 2vw, 1.15rem);
+    color: var(--text-muted);
+}
+
+/* Selector de 2 personajes lado a lado */
+.duel-grid {
     display: flex;
-    align-items: center;
+    flex-wrap: wrap;
     justify-content: center;
-    gap: 16px;
+    gap: 28px;
+    margin-bottom: 26px;
 }
 
-.carrusel-pista {
+.duel-card {
+    width: 210px;
+    padding: 20px 16px;
+    background: var(--bg-card);
+    border: 2px solid var(--border-dim);
+    cursor: pointer;
+    transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+    position: relative;
+}
+
+.duel-card:hover {
+    background: var(--bg-card-hover);
+    border-color: var(--border-bright);
+    transform: translateY(-2px);
+}
+
+.duel-card.activo {
+    background: var(--bg-card-hover);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--shadow-purple), 0 0 22px rgba(199, 125, 255, 0.28);
+}
+
+.duel-card.activo::before {
+    content: "▶ SELECCIONADO";
+    position: absolute;
+    top: -11px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: var(--bg-void);
+    color: var(--accent);
+    border: 1px solid var(--accent);
+    padding: 1px 8px;
+    font-size: 0.68rem;
+    white-space: nowrap;
+}
+
+.personaje-pixel {
+    width: 128px;
+    height: 128px;
+    image-rendering: pixelated;
+    border: 2px solid var(--border-dim);
+    background: #120924;
+    display: block;
+    margin: 0 auto 14px;
+}
+
+.duel-card.activo .personaje-pixel {
+    border-color: var(--border-bright);
+}
+
+.personaje-nombre {
+    margin: 0;
+    font-size: 1.35rem;
+    font-weight: 700;
+    color: var(--text-main);
+    text-shadow: 1px 1px 0 var(--shadow-purple);
+}
+
+.personaje-rol {
+    margin: 6px 0 0;
+    font-size: 0.78rem;
+    color: var(--text-muted);
+}
+
+.pa-actions {
     display: flex;
-    align-items: center;
+    flex-wrap: wrap;
     justify-content: center;
-    gap: 24px;
+    gap: 12px;
 }
 
-/* Misma plantilla circular (.personaje-img), en tamaño grande al centro */
-.personaje-img.carrusel-centro {
-    width: 220px;
-    height: 220px;
-    border-width: 4px;
-    box-shadow: 0 10px 25px -5px rgba(79, 70, 229, 0.35);
-}
-
-.personaje-img.carrusel-vecino {
-    width: 90px;
-    height: 90px;
-    opacity: 0.45;
-    cursor: pointer;
-    transition: opacity 0.2s ease;
-}
-
-.personaje-img.carrusel-vecino:hover {
-    opacity: 0.8;
-}
-
-.carrusel-centro.animar {
-    animation: aparecer 0.25s ease;
-}
-
-@keyframes aparecer {
-    from { transform: scale(0.9); opacity: 0.6; }
-    to   { transform: scale(1);   opacity: 1; }
-}
-
-.carrusel-flecha {
-    width: 48px;
-    height: 48px;
-    border-radius: 50%;
-    border: 2px solid #6366f1;
-    background: #ffffff;
-    color: #4f46e5;
-    font-size: 28px;
-    line-height: 1;
-    cursor: pointer;
-    transition: background 0.2s ease, color 0.2s ease;
-}
-
-.carrusel-flecha:hover {
-    background: #4f46e5;
-    color: #ffffff;
-}
-
-.carrusel-nombre {
-    margin-top: 20px;
-    font-size: 1.5rem;
-}
-
-.carrusel-puntos {
-    display: flex;
-    justify-content: center;
-    gap: 8px;
-    margin-top: 12px;
-}
-
-.carrusel-punto {
-    width: 10px;
-    height: 10px;
-    border-radius: 50%;
-    background: #c7d2fe;
-    cursor: pointer;
-}
-
-.carrusel-punto.activo {
-    background: #4f46e5;
-}
-
-.carrusel-ayuda {
-    color: #6b7280;
-    font-size: 0.9rem;
-    margin-top: 12px;
-}
-
-.boton-tablero {
+.pa-btn {
     display: inline-block;
-    margin-top: 16px;
-    padding: 10px 24px;
-    background: #4f46e5;
-    color: #ffffff;
-    border: none;
-    border-radius: 8px;
-    font-weight: 600;
-    font-size: 1rem;
+    padding: 11px 24px;
+    background: var(--bg-card);
+    color: var(--text-main);
+    border: 2px solid var(--border-bright);
+    font-family: "Courier New", monospace;
+    font-size: 0.98rem;
+    font-weight: 700;
+    text-decoration: none;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
     cursor: pointer;
+    box-shadow: 3px 3px 0 var(--shadow-purple);
+    transition: background 0.15s ease, transform 0.1s ease, box-shadow 0.1s ease;
 }
 
-.boton-tablero:hover {
-    background: #4338ca;
+.pa-btn:hover {
+    background: var(--border-dim);
+    border-color: var(--accent);
+    transform: translate(-1px, -1px);
+    box-shadow: 4px 4px 0 var(--shadow-purple), 0 0 12px rgba(199, 125, 255, 0.3);
 }
 
-@media (max-width: 560px) {
-    .personaje-img.carrusel-centro { width: 150px; height: 150px; }
-    .personaje-img.carrusel-vecino { display: none; }
+.pa-btn:active {
+    transform: translate(2px, 2px);
+    box-shadow: 1px 1px 0 var(--shadow-purple);
+}
+
+.pa-btn-sec {
+    border-color: var(--border-dim);
+    color: var(--text-muted);
+}
+
+.pa-btn-sec:hover {
+    color: var(--text-main);
+}
+
+.pa-hint {
+    margin-top: 18px;
+    font-size: 0.85rem;
+    color: var(--text-muted);
+    animation: pa-blink 1.6s steps(2) infinite;
+}
+
+@keyframes pa-blink {
+    50% { opacity: 0.35; }
+}
+
+/* Tablero del laberinto */
+.tablero-wrap {
+    width: min(92vw, 1080px);
+    margin: 0 auto;
+}
+
+.tablero-topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+}
+
+.tablero-badge {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 12px;
+    background: var(--bg-card);
+    border: 2px solid var(--border-dim);
+}
+
+.tablero-badge img {
+    width: 38px;
+    height: 38px;
+    image-rendering: pixelated;
+    border: 1px solid var(--border-bright);
+}
+
+.tablero-frame {
+    border: 3px solid var(--border-bright);
+    background: var(--bg-panel);
+    box-shadow: 0 0 28px rgba(122, 60, 255, 0.22);
+    overflow: hidden;
+}
+
+.tablero-frame img {
+    display: block;
+    width: 100%;
+    height: auto;
+    image-rendering: pixelated;
 }

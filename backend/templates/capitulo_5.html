@@ -1,0 +1,675 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Capítulo 5 – La tarea</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #07040d; overflow: hidden; }
+  #wrap { width: 100vw; height: 100vh; display: flex; align-items: center; justify-content: center; }
+  #stage { position: relative; aspect-ratio: 16 / 9; width: min(100vw, calc(100vh * 16 / 9)); }
+  canvas { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
+  #thought {
+    position: absolute; left: 8%; right: 8%; top: 12%; min-height: 3em;
+    color: #e8d9ff; text-align: center; letter-spacing: .05em;
+    font: clamp(14px, 2.3vw, 27px)/1.4 "Courier New", monospace;
+    text-shadow: 2px 2px 0 #2a1b45, 0 0 8px #2a1b45; pointer-events: none;
+  }
+  #hint {
+    z-index: 6;
+    position: absolute; left: 0; right: 0; bottom: 4%; text-align: center;
+    color: #9d7bd8; font: clamp(11px, 1.6vw, 18px) "Courier New", monospace;
+    animation: blink 1.4s steps(2) infinite; pointer-events: none;
+  }
+  @keyframes blink { 50% { opacity: .25; } }
+  #scan {
+    position: absolute; inset: 0; pointer-events: none; mix-blend-mode: multiply;
+    background: repeating-linear-gradient(0deg, rgba(0,0,0,.22) 0 1px, transparent 1px 3px);
+  }
+  #skip-test {
+    position: absolute; top: 10px; right: 12px; z-index: 20;
+    padding: 4px 10px; background: rgba(12,7,22,0.8); color: #9d7bd8;
+    border: 1px solid #4a3577; font: 12px "Courier New", monospace;
+    text-decoration: none; cursor: pointer;
+  }
+  /* ---- Editor de código en la pantalla del PC (posición = pantalla del monitor en el canvas) ---- */
+  #ide {
+    position: absolute; left: 14.66%; top: 1.58%; width: 70.69%; height: 75.72%; z-index: 5;
+    display: none; flex-direction: column; background: #120c22; color: #f3ecff;
+    font: clamp(12px, 1.75vw, 21px)/1.4 "Courier New", monospace; overflow: hidden;
+    box-shadow: inset 0 0 30px rgba(122,60,255,.25);
+  }
+  #ide .bar { display: flex; align-items: center; gap: .6em; background: #2a1b45; padding: .25em .6em; font-size: .85em; }
+  #ide .bar .tab { background: #0f0a1c; padding: .1em .6em; border-radius: 4px 4px 0 0; color: #c77dff; }
+  #ide .bar .run { margin-left: auto; background: #7a3cff; color: #e8d9ff; border: 0; border-radius: 4px; padding: .15em .7em; font: inherit; cursor: pointer; }
+  #ide .enun { padding: .3em .6em; color: #cdb6ff; border-bottom: 1px solid #2a1b45; font-size: .85em; }
+  #ide .code { flex: 1; display: flex; min-height: 0; }
+  #ide .nums { padding: .4em .5em; color: #7a68a8; text-align: right; user-select: none; }
+  #ide textarea {
+    flex: 1; background: transparent; color: #ffffff; font-weight: bold; border: 0; outline: none; resize: none;
+    font: inherit; padding: .4em .3em; caret-color: #c77dff; spellcheck: false;
+  }
+  #ide .term { height: 38%; background: #07040d; border-top: 1px solid #2a1b45; padding: .3em .6em; overflow-y: auto; white-space: pre-wrap; font-size: .9em; }
+  #ide .term .err { color: #ff70ff; }
+  #ide .term .ok { color: #cdb6ff; }
+  #ide .term .pista { color: #ffe066; }
+  #ide .term .dim { color: #9d8cc4; }
+  #ide .term { scrollbar-width: thin; scrollbar-color: #4a3577 #07040d; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="stage">
+    <canvas id="c" width="320" height="180"></canvas>
+    <div id="thought"></div>
+    <div id="ide">
+      <div class="bar"><span class="tab">tarea3.py</span><span style="color:#6b5b95">Lenguaje de Programación</span><button class="run" id="run" type="button">▶ Ejecutar</button></div>
+      <div class="enun">Tarea 3: escriba un programa que imprima la palabra <b style="color:#e8d9ff">tarea</b>.</div>
+      <div class="code"><div class="nums" id="nums">1</div><textarea id="src" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea></div>
+      <div class="term" id="term"><span class="dim">$ python tarea3.py   (Ctrl+Enter o ▶ para ejecutar)</span>
+</div>
+    </div>
+    <a id="skip-test" href="{% url 'inicio' %}">Saltar cap. (Test)</a>
+    <div id="hint"></div>
+    <div id="scan"></div>
+  </div>
+</div>
+
+<script>
+const URL_REINICIAR = "{% url 'reiniciar_partida' %}";
+const URL_INICIO = "{% url 'inicio' %}";
+const CSRF = "{{ csrf_token }}";
+const SKIN = "#c9a0c8";
+
+const W = 320, H = 180;
+const cv = document.getElementById("c");
+const ctx = cv.getContext("2d");
+ctx.imageSmoothingEnabled = false;
+const thoughtEl = document.getElementById("thought");
+const hintEl = document.getElementById("hint");
+const ideEl = document.getElementById("ide"), srcEl = document.getElementById("src");
+const termEl = document.getElementById("term"), numsEl = document.getElementById("nums");
+
+function r(x, y, w, h, c) { ctx.fillStyle = c; ctx.fillRect(x | 0, y | 0, w | 0, h | 0); }
+function poly(pts, c) { ctx.fillStyle = c; ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]); ctx.closePath(); ctx.fill(); }
+function glow(x, y, rad, alpha, rgb) {
+  if (rad < 1) return;
+  const c = rgb || "205,182,255";
+  const g = ctx.createRadialGradient(x, y, 0, x, y, rad);
+  g.addColorStop(0, `rgba(${c},${alpha})`); g.addColorStop(1, `rgba(${c},0)`);
+  ctx.fillStyle = g; ctx.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+}
+function setHint(t) { hintEl.textContent = t; }
+
+const vignette = ctx.createRadialGradient(W / 2, H * 0.45, 22, W / 2, H * 0.45, 195);
+vignette.addColorStop(0, "rgba(4,2,9,0)");
+vignette.addColorStop(0.58, "rgba(4,2,9,.42)");
+vignette.addColorStop(1, "rgba(4,2,9,.95)");
+
+// Decisiones de capítulos anteriores (solo cambian detalles)
+let perro = false, verdad = null;
+try { perro = localStorage.getItem("pa.cap4.perro") === "1"; verdad = localStorage.getItem("pa.cap4.verdad"); } catch (e) {}
+
+// ---- Estado ----
+let state = "puerta";
+let scene = 1;   // 1 puerta, 2 living a oscuras, 3 cocina (vaso), 4 baño, 5 pieza / PC
+let lid = 1, stepBob = 0, doorOpen = 0;
+let typing = null, fullText = "", queue = [], qi = 0, onDone = null;
+// linterna
+let lx = 160, ly = 100, lightsOn = 0, keysL = new Set(), mouseL = null;
+const SWITCH = { x: 262, y: 84 };
+// vaso
+let agua = 0, vertiendo = false, disponible = perro ? 0.62 : 1.0, usado = 0, intentosVaso = 0;
+const META = [0.48, 0.62];
+// baño / pieza
+let seat = 1, phoneUp = 0, roomWalk = 0, pcOn = 0, boot = 0, zoom = 0, intentosCodigo = 0;
+
+// ---- Audio ----
+let actx = null;
+function startAudio() {
+  if (actx) { if (actx.state === "suspended") actx.resume(); return; }
+  try {
+    actx = new (window.AudioContext || window.webkitAudioContext)();
+    const lp = actx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 500;
+    const g = actx.createGain(); g.gain.value = 0.06;
+    lp.connect(g); g.connect(actx.destination);
+    [55, 82.4, 110, 164.8].forEach(f => { const o = actx.createOscillator(); o.type = "sawtooth"; o.frequency.value = f; o.connect(lp); o.start(); });
+  } catch (e) { actx = null; }
+}
+function beep(freq = 320, dur = 0.04, vol = 0.06, type = "square") {
+  if (!actx) return;
+  try {
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = type; o.frequency.value = freq;
+    g.gain.setValueAtTime(vol, actx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime + dur);
+    o.connect(g); g.connect(actx.destination);
+    o.start(); o.stop(actx.currentTime + dur + 0.01);
+  } catch (e) {}
+}
+function noise(dur, type, freq, vol) {
+  if (!actx) return;
+  const n = Math.max(1, Math.floor(actx.sampleRate * dur));
+  const b = actx.createBuffer(1, n, actx.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 2);
+  const s = actx.createBufferSource(); s.buffer = b;
+  const f = actx.createBiquadFilter(); f.type = type; f.frequency.value = freq;
+  const g = actx.createGain(); g.gain.value = vol;
+  s.connect(f); f.connect(g); g.connect(actx.destination); s.start();
+}
+function footstep() { noise(0.09, "lowpass", 600, 0.6); }
+function llaves() { for (let i = 0; i < 5; i++) setTimeout(() => beep(2400 + Math.random() * 1600, 0.03, 0.03, "triangle"), i * 60); }
+function clickLuz() { noise(0.03, "highpass", 2500, 0.3); }
+let pourNode = null;
+function startPour() {
+  if (!actx || pourNode) return;
+  const n = actx.sampleRate, b = actx.createBuffer(1, n, actx.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+  const s = actx.createBufferSource(); s.buffer = b; s.loop = true;
+  const f = actx.createBiquadFilter(); f.type = "bandpass"; f.frequency.value = 900; f.Q.value = 2;
+  const g = actx.createGain(); g.gain.value = 0.12;
+  s.connect(f); f.connect(g); g.connect(actx.destination); s.start();
+  pourNode = { s, f };
+}
+function stopPour() { if (pourNode) { try { pourNode.s.stop(); } catch (e) {} pourNode = null; } }
+function tecla() { noise(0.02, "highpass", 3000, 0.18); }
+function notif() { beep(880, 0.08, 0.06, "sine"); setTimeout(() => beep(1320, 0.12, 0.05, "sine"), 90); }
+function pcBoot() { beep(110, 0.6, 0.05, "sawtooth"); setTimeout(() => beep(660, 0.15, 0.06, "sine"), 700); setTimeout(() => beep(990, 0.25, 0.06, "sine"), 850); }
+function errSound() { beep(196, 0.18, 0.07, "square"); }
+function okSound() { [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => beep(f, 0.18, 0.07, "triangle"), i * 110)); }
+
+// ---- Pensamientos ----
+function showThought(txt) {
+  clearInterval(typing);
+  fullText = txt; thoughtEl.textContent = "";
+  let i = 0;
+  typing = setInterval(() => {
+    i++;
+    thoughtEl.textContent = txt.slice(0, i);
+    const ch = txt[i - 1];
+    if (ch && ch !== " " && i % 2 === 0) beep(250 + (ch.charCodeAt(0) % 6) * 20, 0.03, 0.045);
+    if (i >= txt.length) { clearInterval(typing); typing = null; }
+  }, 26);
+}
+function startQueue(list, cb) { queue = list; qi = 0; onDone = cb; state = "pensando"; setHint("ENTER / clic — continuar"); showThought(queue[0]); }
+function advanceQueue() {
+  if (typing) { clearInterval(typing); typing = null; thoughtEl.textContent = fullText; return; }
+  qi++;
+  if (qi < queue.length) showThought(queue[qi]);
+  else { thoughtEl.textContent = ""; setHint(""); const cb = onDone; onDone = null; if (cb) cb(); }
+}
+function animate(ms, fn, cb) {
+  const t0 = performance.now();
+  (function step(now) { const k = Math.min(1, (now - t0) / ms); fn(k); if (k < 1) requestAnimationFrame(step); else if (cb) cb(); })(t0);
+}
+function blinkTo(n, ms, cb) { animate(ms, k => { lid = k < 0.5 ? 1 - k * 2 : (k - 0.5) * 2; if (k >= 0.5) scene = n; }, () => { lid = 1; if (cb) cb(); }); }
+
+// ---- Escena 1: la puerta de tu casa ----
+function drawPuerta(t) {
+  r(0, 0, W, H, "#140d26");
+  for (let y = 0; y < 150; y += 10) r(0, y, W, 1, "#1a1131");   // revestimiento
+  // ampolleta del pórtico
+  r(156, 6, 8, 6, "#cdb6ff"); glow(160, 10, 60, 0.25);
+  // marco y puerta
+  r(108, 20, 104, 132, "#2a1b45"); r(112, 24, 96, 128, "#0c0716");
+  const ow = 96 * (1 - doorOpen * 0.85);
+  r(112, 24, ow, 128, "#4a3577");
+  if (ow > 30) {
+    r(118, 30, ow - 12, 50, "#3b2a5e"); r(118, 88, ow - 12, 56, "#3b2a5e");
+    r(112 + ow - 14, 86, 6, 10, "#e8d9ff");   // manilla
+    r(112 + ow - 13, 98, 4, 4, "#120924");    // cerradura
+  }
+  // felpudo "BIENVENIDOS"
+  r(116, 152, 88, 10, "#5a3a9a"); ctx.font = "6px 'Courier New', monospace"; ctx.textBaseline = "top"; ctx.fillStyle = "#cdb6ff"; ctx.fillText("BIENVENIDOS", 126, 154);
+  // macetero
+  r(40, 120, 30, 32, "#3b2a5e"); for (let i = 0; i < 5; i++) poly([[48 + i * 4, 120], [52 + i * 4, 120], [46 + i * 6, 96 - (i % 2) * 8]], "#4a3577");
+  r(0, 152, W, 28, "#1b1230"); r(0, 152, W, 2, "#4a3577");
+  // tu mano con las llaves
+  if (state === "puerta" || state === "abriendo") {
+    r(214, 120, 34, 60, SKIN); r(214, 120, 34, 2, "#a67fa8");
+    r(206, 110, 16, 4, "#cdb6ff"); r(200, 106, 8, 12, "#9d7bd8"); r(218, 104, 6, 8, "#e8d9ff");
+  }
+}
+
+// ---- Escena 2: el living a oscuras, buscas el interruptor con la linterna ----
+function drawLiving(t, conLuz) {
+  r(0, 0, W, H, "#241539");
+  r(0, 0, W, 8, "#1d1336");
+  r(0, 120, W, 60, "#2a1f48");   // piso
+  for (let i = 0; i < 8; i++) r(0, 122 + i * 7, W, 1, "#241a40");
+  // ventana con cortina
+  r(20, 26, 60, 50, "#0c1630"); r(18, 24, 64, 3, "#4a3577"); r(20, 26, 18, 54, "#5a3a9a"); r(62, 26, 18, 54, "#5a3a9a");
+  // sillón
+  r(90, 92, 100, 32, "#5a3a9a"); r(90, 80, 100, 16, "#6b4ab0"); r(84, 86, 12, 38, "#4a3577"); r(184, 86, 12, 38, "#4a3577");
+  r(110, 92, 26, 8, "#8f6fb0");   // cojín
+  // cuadro y repisa
+  r(108, 34, 40, 28, "#3b2a5e"); r(112, 38, 32, 20, "#7a3cff"); r(120, 44, 10, 8, "#c77dff");
+  // mesa de centro con el control remoto
+  r(110, 132, 70, 6, "#4a3577"); r(114, 138, 4, 14, "#3b2a5e"); r(172, 138, 4, 14, "#3b2a5e"); r(140, 128, 12, 4, "#120924");
+  // puerta al pasillo (hacia el baño)
+  r(214, 40, 36, 82, "#3b2a5e"); r(217, 43, 30, 79, "#4a3577"); r(242, 82, 3, 4, "#e8d9ff");
+  // interruptor
+  r(SWITCH.x - 5, SWITCH.y - 7, 10, 14, "#cdb6ff"); r(SWITCH.x - 2, SWITCH.y - 4 + (conLuz ? 0 : 4), 4, 4, "#6b5b95");
+  // ampolleta en el techo
+  r(150, 8, 20, 4, "#4a3d6b");
+  if (conLuz) { r(155, 12, 10, 6, "#e8d9ff"); glow(160, 14, 150, 0.22); }
+}
+function drawOscuro(t) {
+  drawLiving(t, false);
+  // todo negro salvo el círculo de la linterna
+  const rad = 34;
+  ctx.save();
+  ctx.fillStyle = "rgba(3,1,8,.96)";
+  ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.arc(lx, ly, rad, 0, Math.PI * 2, true); ctx.fill();
+  ctx.restore();
+  const g = ctx.createRadialGradient(lx, ly, rad * 0.4, lx, ly, rad);
+  g.addColorStop(0, "rgba(3,1,8,0)"); g.addColorStop(1, "rgba(3,1,8,.85)");
+  ctx.fillStyle = g; ctx.fillRect(lx - rad, ly - rad, rad * 2, rad * 2);
+  glow(lx, ly, rad, 0.12);
+  // la mano con el teléfono abajo
+  r(lx * 0.25 + 120, 150, 26, 30, SKIN); r(lx * 0.25 + 118, 140, 30, 14, "#2b1d4a"); r(lx * 0.25 + 128, 142, 10, 3, "#e8d9ff");
+}
+
+// ---- Escena 3: cocina, llenar el vaso para la pastilla ----
+function drawCocina(t) {
+  r(0, 0, W, H, "#2a1b45");
+  // azulejos
+  for (let y = 0; y < 110; y += 12) for (let x = (y / 12) % 2 ? 0 : 6; x < W; x += 12) r(x, y, 11, 11, "#33224f");
+  r(0, 110, W, 70, "#3b2a5e"); r(0, 110, W, 4, "#6b5b95");   // mesón
+  // pastilla en el mesón
+  r(70, 104, 26, 6, "#e8d9ff"); r(70, 104, 13, 6, "#c77dff");
+  ctx.font = "6px 'Courier New', monospace"; ctx.textBaseline = "top"; ctx.fillStyle = "#9d7bd8"; ctx.fillText("cipro 500", 66, 96);
+  // vaso grande
+  const gx = 140, gy = 40, gw = 44, gh = 70;
+  const lvlY = gy + gh - agua * gh;
+  r(gx, lvlY, gw, gy + gh - lvlY, "#7a3cff"); ctx.globalAlpha = 0.5; r(gx, lvlY, gw, 2, "#e8d9ff"); ctx.globalAlpha = 1;
+  r(gx - 2, gy, 2, gh + 2, "#cdb6ff"); r(gx + gw, gy, 2, gh + 2, "#cdb6ff"); r(gx - 2, gy + gh, gw + 4, 3, "#cdb6ff");
+  ctx.globalAlpha = 0.15; r(gx + 4, gy + 4, 4, gh - 8, "#ffffff"); ctx.globalAlpha = 1;
+  // marcas de la meta
+  const y1 = gy + gh - META[1] * gh, y0 = gy + gh - META[0] * gh;
+  ctx.globalAlpha = 0.25 + 0.15 * Math.sin(t / 200); r(gx - 10, y1, gw + 20, y0 - y1, "#e8d9ff"); ctx.globalAlpha = 1;
+  r(gx - 12, y1, 8, 1, "#e8d9ff"); r(gx - 12, y0, 8, 1, "#e8d9ff");
+  // botella inclinada vertiendo
+  const tilt = vertiendo ? 0.9 : 0.3;
+  ctx.save(); ctx.translate(gx + gw + 18, gy - 14); ctx.rotate(-tilt - 0.5);
+  r(-8, -40, 16, 46, "#9d7bd8"); r(-5, -50, 10, 10, "#cdb6ff");
+  const restante = Math.max(0, disponible - usado);
+  r(-7, 5 - 44 * restante, 14, 44 * restante, "#c77dff");
+  ctx.restore();
+  if (vertiendo && restante > 0) for (let i = 0; i < 6; i++) r(gx + gw / 2 + 6 + Math.sin(t / 40 + i) * 1.5, gy - 14 + i * ((lvlY - gy + 14) / 6), 3, (lvlY - gy + 14) / 6 + 1, "#b392ec");
+  // indicador de cuánto queda en la botella
+  ctx.fillStyle = "#cdb6ff"; ctx.font = "7px 'Courier New', monospace";
+  ctx.fillText("Botella: " + Math.round(restante * 100) + "%", 210, 120);
+  if (perro) { ctx.fillStyle = "#9d7bd8"; ctx.fillText("(le diste agua al perro)", 200, 130); }
+}
+
+// ---- Escena 4: el baño, sentado en el wáter ----
+function drawBano(t) {
+  r(0, 0, W, H, "#2a1f48");
+  for (let y = 0; y < 120; y += 14) for (let x = 0; x < W; x += 14) { r(x, y, 13, 13, "#33275a"); }
+  r(0, 120, W, 60, "#1d1336");
+  for (let x = 0; x < W; x += 20) r(x, 120, 1, 60, "#241a40");
+  // puerta cerrada con toalla colgando
+  r(110, 20, 100, 110, "#3b2a5e"); r(114, 24, 92, 106, "#4a3577"); r(196, 74, 4, 8, "#e8d9ff");
+  r(130, 40, 28, 50, "#8f6fb0"); r(130, 40, 28, 4, "#cdb6ff");
+  // rollo de papel
+  r(260, 92, 20, 16, "#e8d9ff"); r(256, 98, 4, 4, "#6b5b95");
+  // rodillas y pantalón bajado (primera persona)
+  r(70, 150, 70, 30, "#3b3166"); r(180, 150, 70, 30, "#3b3166"); r(70, 150, 70, 3, "#4a3d6b"); r(180, 150, 70, 3, "#4a3d6b");
+  // teléfono en las manos
+  const py = 180 - phoneUp * 110;
+  r(126, py, 68, 110, "#2b1d4a"); r(129, py + 4, 62, 100, "#140928");
+  r(112, py + 60, 18, 50, SKIN); r(190, py + 60, 18, 50, SKIN);
+  if (phoneUp > 0.6) {
+    ctx.font = "bold 12px 'Courier New', monospace"; ctx.textAlign = "center"; ctx.textBaseline = "top";
+    ctx.fillStyle = "#e8d9ff"; ctx.fillText("-00:" + String(Math.max(0, 4 - Math.floor(t / 60000))).padStart(2, "0") + ":11", 160, py + 12);
+    ctx.textAlign = "left";
+    r(132, py + 34, 56, 34, "#2a1b45"); r(132, py + 34, 56, 1, "#6b5b95");
+    r(135, py + 38, 8, 8, "#c77dff");
+    ctx.font = "6px 'Courier New', monospace"; ctx.fillStyle = "#e8d9ff";
+    ctx.fillText("Recordatorio", 146, py + 38);
+    ctx.fillStyle = "#cdb6ff"; ctx.fillText("Entregar Tarea 3", 135, py + 50); ctx.fillText("Leng. Programación", 135, py + 58);
+  }
+}
+
+// ---- Escena 5: tu pieza, el escritorio y el PC ----
+const MON = { x: 82, y: 24, w: 156, h: 94 };   // marco del monitor (la pantalla es el #ide)
+function drawPieza(t) {
+  const z = (1 + roomWalk * 0.35) * seat;
+  ctx.save(); ctx.translate(160, 71); ctx.scale(z, z); ctx.translate(-160, -71);
+  r(0, 0, W, H, "#241539");
+  r(0, 0, W, 6, "#1d1336");
+  // afiches en la pared
+  r(14, 20, 40, 54, "#3b2a5e"); r(18, 24, 32, 46, "#5a3a9a"); r(26, 34, 16, 16, "#c77dff");
+  r(266, 26, 40, 30, "#3b2a5e"); ctx.font = "6px 'Courier New', monospace"; ctx.textBaseline = "top"; ctx.fillStyle = "#e8d9ff"; ctx.fillText("print()", 272, 36);
+  // ventana con la noche
+  r(250, 66, 56, 40, "#0c1630"); r(248, 64, 60, 3, "#4a3577"); r(278, 66, 2, 40, "#4a3577");
+  // escritorio en perspectiva
+  poly([[30, 122], [290, 122], [W + 30, 160], [-30, 160]], "#4a3577");
+  poly([[-30, 160], [W + 30, 160], [W + 30, H], [-30, H]], "#3b2a5e");
+  // monitor
+  r(MON.x - 4, MON.y - 4, MON.w + 8, MON.h + 8, "#120924");
+  r(MON.x - 2, MON.y - 2, MON.w + 4, MON.h + 4, "#2a1b45");
+  r(MON.x, MON.y, MON.w, MON.h, pcOn ? "#0f0a1c" : "#07040d");
+  r(MON.x + MON.w / 2 - 10, MON.y + MON.h + 4, 20, 10, "#2a1b45"); r(MON.x + MON.w / 2 - 24, MON.y + MON.h + 12, 48, 4, "#3b2a5e");
+  if (pcOn && boot < 1) {
+    // pantalla de arranque
+    ctx.font = "7px 'Courier New', monospace"; ctx.fillStyle = "#9d7bd8";
+    ["BIOS v1.0 ... ok", "Cargando sistema...", "Abriendo editor..."].forEach((l, i) => { if (boot > i * 0.3) ctx.fillText(l, MON.x + 6, MON.y + 8 + i * 10); });
+    r(MON.x + 6, MON.y + MON.h - 12, (MON.w - 12) * boot, 4, "#c77dff");
+  }
+  if (pcOn) glow(160, 70, 120, 0.18);
+  // torre del PC con botón de encendido
+  r(250, 112, 30, 44, "#2a1b45"); r(252, 114, 26, 40, "#33224f");
+  r(262, 120, 6, 6, pcOn ? "#c77dff" : (((t / 500) | 0) % 2 ? "#6b5b95" : "#4a3577"));
+  if (pcOn) glow(265, 123, 10, 0.5);
+  // teclado y mouse
+  poly([[110, 134], [210, 134], [222, 152], [98, 152]], "#2a1b45");
+  for (let row = 0; row < 3; row++) for (let i = 0; i < 12; i++) r(104 + row * -3 + i * 9.5 + row * 0, 137 + row * 5, 7, 3, "#4a3d6b");
+  r(232, 138, 10, 14, "#2a1b45");
+  // taza y lata de bebida
+  r(40, 126, 14, 16, "#5a3a9a"); r(64, 128, 8, 14, "#c77dff");
+  ctx.restore();
+}
+
+function draw(t) {
+  stepBob *= 0.85;
+  r(0, 0, W, H, "#0c0716");
+  const sx = Math.round(Math.sin(t / 1300)), sy = Math.round(Math.sin(t / 900));
+  ctx.save();
+  if (scene !== 5 && scene !== 3) ctx.translate(sx, sy + Math.round(stepBob));
+  if (scene === 1) drawPuerta(t);
+  else if (scene === 2) { if (lightsOn) drawLiving(t, true); else drawOscuro(t); }
+  else if (scene === 3) drawCocina(t);
+  else if (scene === 4) drawBano(t);
+  else drawPieza(t);
+  ctx.restore();
+  // zoom final: la cámara se mete en la pantalla
+  if (zoom > 0) {
+    const z = seat + zoom * (1.95 - seat);   // termina con la pantalla del monitor llenando la vista
+    ctx.save(); ctx.globalAlpha = Math.min(1, zoom * 1.6);
+    ctx.translate(160, 71); ctx.scale(z, z); ctx.translate(-160, -71);
+    drawPantallaFinal(t);
+    ctx.restore();
+  }
+  ctx.globalAlpha = 0.05 + Math.sin(t / 1500) * 0.025; r(0, 0, W, H, "#7a3cff"); ctx.globalAlpha = 1;
+  ctx.fillStyle = vignette; ctx.fillRect(0, 0, W, H);
+  if (lid < 1) { const h = Math.ceil((H / 2) * (1 - lid)); r(0, 0, W, h, "#000"); r(0, H - h, W, h, "#000"); }
+}
+// Lo que se ve dentro de la pantalla al acercarse: la "tarea" es el propio juego
+function drawPantallaFinal(t) {
+  r(MON.x, MON.y, MON.w, MON.h, "#0c0716");
+  for (let gy = 0; gy < 6; gy++) for (let gx = 0; gx < 10; gx++) {
+    const h = (gx * 73 + gy * 37 + gx * gy * 11) % 3;
+    if (h === 0) r(MON.x + 8 + gx * 14, MON.y + 30 + gy * 10, 14, 2, "#6b5b95");
+    if (h === 1) r(MON.x + 8 + gx * 14, MON.y + 30 + gy * 10, 2, 10, "#6b5b95");
+  }
+  r(MON.x + 10, MON.y + 32, 6, 6, "#e8d9ff");
+  ctx.font = "bold 13px 'Courier New', monospace"; ctx.textAlign = "center"; ctx.textBaseline = "top";
+  ctx.fillStyle = "#2a1b45"; ctx.fillText("PURPLE ADVENTURE", 161, MON.y + 13);
+  ctx.fillStyle = "#e8d9ff"; ctx.fillText("PURPLE ADVENTURE", 160, MON.y + 12);
+  ctx.textAlign = "left";
+}
+
+// ---- Flujo ----
+function abrirPuerta() {
+  state = "abriendo"; setHint(""); llaves();
+  setTimeout(() => {
+    noise(0.6, "bandpass", 300, 0.3);
+    animate(1100, k => { doorOpen = k; }, () => {
+      footstep();
+      blinkTo(2, 800, () => {
+        startQueue(["Está todo oscuro. ¿Dónde estaba el interruptor?", "Prendes la linterna del teléfono."], () => {
+          state = "linterna";
+          setHint("Mueve la linterna con WASD / flechas o el mouse • ENTER sobre el interruptor");
+        });
+      });
+    });
+  }, 500);
+}
+function probarInterruptor() {
+  const d = Math.hypot(lx - SWITCH.x, ly - SWITCH.y);
+  if (d < 14) {
+    clickLuz(); state = "luz"; setHint("");
+    animate(400, k => { lightsOn = k > 0.3 && k < 0.5 ? 0 : 1; }, () => {
+      lightsOn = 1;
+      startQueue(["Click. La luz de la ampolleta también es morada, obvio.", "Primero la pastilla. Cada 12 horas, dijo la doctora."], () => {
+        blinkTo(3, 800, () => {
+          state = "vaso";
+          setHint("Mantén ESPACIO (o el clic) para servir • suelta en la franja marcada");
+          showThought(perro ? "Medio vaso. Me queda poca agua por el perro… sin derramar." : "Medio vaso de agua. Sin derramar.");
+        });
+      });
+    });
+  } else {
+    beep(180, 0.05, 0.05);
+    showThought(d < 40 ? "Está cerca… más a la derecha, a la altura de la manilla." : "Aquí no hay nada.");
+  }
+}
+function soltarVaso() {
+  if (!vertiendo) return;
+  vertiendo = false; stopPour();
+  if (state !== "vaso") return;
+  if (agua >= META[0] && agua <= META[1]) {
+    state = "tomando"; setHint("");
+    beep(660, 0.1, 0.06, "sine");
+    startQueue([
+      "Justo. Te tomas la pastilla de un trago.",
+      perro ? "El perro te mira desde la puerta como diciendo «de nada»." : "El agua sabe a… morado.",
+      "Necesito ir al baño."
+    ], irBano);
+  } else if (agua > META[1]) {
+    showThought("Demasiado. Hay que botar un poco… ");
+    setTimeout(() => { agua = 0; usado = Math.max(0, usado - 0.25); if (state === "vaso") showThought("Otra vez, con calma."); }, 1200);
+  } else if (disponible - usado <= 0.001) {
+    // con poca agua: si se acaba, igual alcanza para tragar la pastilla
+    state = "tomando"; setHint("");
+    startQueue(["Se acabó la botella. Es poquita, pero alcanza para tragar la pastilla.", "Necesito ir al baño."], irBano);
+  } else {
+    showThought("Falta un poco más.");
+  }
+}
+function irBano() {
+  blinkTo(4, 900, () => {
+    startQueue(["Por fin. Sentado en el wáter, en silencio.", "El teléfono vibra."], () => {
+      notif();
+      animate(600, k => { phoneUp = k; }, () => {
+        startQueue([
+          "«Recordatorio: Entregar Tarea 3 – Lenguaje de Programación».",
+          "Oh… la tarea. Se me había olvidado.",
+          "Así que eso era la cuenta atrás."
+        ], () => {
+          animate(400, k => { phoneUp = 1 - k; }, () => {
+            footstep();
+            blinkTo(5, 900, () => { state = "pieza"; setHint("ESPACIO — ir al escritorio"); });
+          });
+        });
+      });
+    });
+  });
+}
+function irEscritorio() {
+  state = "caminando_pieza"; setHint(""); footstep();
+  animate(900, k => { roomWalk = k; stepBob = Math.sin(k * Math.PI * 3) * 2; }, () => {
+    footstep();
+    roomWalk = 0;   // ya sentado: la vista vuelve a encuadrar el monitor
+    showThought("Me siento. Prendo el PC.");
+    state = "prender"; setHint("ESPACIO — apretar el botón de encendido");
+  });
+}
+function prenderPC() {
+  state = "booteando"; setHint(""); thoughtEl.textContent = "";
+  pcOn = 1; pcBoot();
+  animate(700, k => { seat = 1 + 0.45 * k * k * (3 - 2 * k); });
+  animate(2200, k => { boot = k; }, () => {
+    ideEl.style.display = "flex";
+    const sk = document.getElementById("skip-test"); if (sk) sk.style.display = "none";
+    srcEl.value = ""; actualizarNums();
+    state = "codigo"; ultimoInput = performance.now();
+    setTimeout(() => srcEl.focus(), 50);
+    setHint("Escribe el programa • Ctrl+Enter o ▶ para ejecutar");
+    linea("# F: imprimir la palabra «tarea». Puedo con esto.", "dim");
+  });
+}
+
+// ---- Editor: revisa el código como lo haría Python ----
+function actualizarNums() { const n = Math.max(1, srcEl.value.split("\n").length); numsEl.innerHTML = Array.from({ length: n }, (_, i) => i + 1).join("<br>"); }
+function linea(txt, cls) { const s = document.createElement("span"); s.className = cls || ""; s.textContent = txt + "\n"; termEl.appendChild(s); termEl.scrollTop = termEl.scrollHeight; }
+function revisar(code) {
+  const lines = code.split("\n").map(l => l.trim()).filter(l => l.length);
+  if (!lines.length) return { err: "(no pasó nada: el archivo está vacío)" };
+  let salida = [];
+  for (const l of lines) {
+    if (/^#/.test(l)) continue;
+    const m = l.match(/^print\s*\(\s*(["'])(.*)\1\s*\)\s*;?$/);
+    if (m) { salida.push(m[2]); continue; }
+    if (/^print\s+["']/.test(l) || /^print\s+\w/.test(l)) return { err: "SyntaxError: Missing parentheses in call to 'print'. Did you mean print(...)?" };
+    if (/^[A-Z]rint\s*\(/.test(l) || /^(imprimir|echo|console\.log|printf|System\.out)/i.test(l)) {
+      const nombre = l.split(/[\s(]/)[0];
+      return { err: `NameError: name '${nombre}' is not defined` };
+    }
+    if (/^print\s*\(\s*[A-Za-z_]\w*\s*\)$/.test(l)) {
+      const v = l.match(/\(\s*(\w+)\s*\)/)[1];
+      return { err: `NameError: name '${v}' is not defined` };
+    }
+    if (/^print\s*\(/.test(l) && !/\)\s*;?$/.test(l)) return { err: "SyntaxError: '(' was never closed" };
+    if (/^print\s*\(\s*["']/.test(l)) return { err: "SyntaxError: unterminated string literal" };
+    return { err: "SyntaxError: invalid syntax" };
+  }
+  return { salida };
+}
+const PISTAS = [
+  "Pista: la tarea pide mostrar en pantalla la palabra tarea.",
+  "Pista: en Python se muestra algo en pantalla con la función print( ).",
+  "Pista: el texto va entre comillas dentro de los paréntesis: print(\"...\")",
+  "Pista final: escribe exactamente  print(\"tarea\")"
+];
+function ejecutar() {
+  if (state !== "codigo") return;
+  const res = revisar(srcEl.value);
+  linea("$ python tarea3.py", "dim");
+  const correcto = res.salida && res.salida.length && res.salida[res.salida.length - 1].trim().toLowerCase() === "tarea";
+  if (correcto) {
+    res.salida.forEach(s => linea(s, "ok"));
+    linea("Process finished with exit code 0", "dim");
+    linea("✔ Tarea entregada. Tiempo restante: 00:00:07", "ok");
+    okSound();
+    terminarJuego();
+    return;
+  }
+  intentosCodigo++;
+  errSound();
+  if (res.err) linea(res.err, "err");
+  else { res.salida.forEach(s => linea(s, "ok")); linea("(el programa corre, pero no imprime «tarea»)", "err"); }
+  linea(PISTAS[Math.min(PISTAS.length - 1, intentosCodigo - 1)], "pista");
+  if (intentosCodigo === 3) linea("# F: concéntrate. Es una línea.", "dim");
+  srcEl.focus();
+}
+document.getElementById("run").addEventListener("click", ejecutar);
+srcEl.addEventListener("keydown", e => {
+  e.stopPropagation();
+  startAudio();
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); ejecutar(); return; }
+  if (e.key === "Tab") { e.preventDefault(); const p = srcEl.selectionStart; srcEl.value = srcEl.value.slice(0, p) + "    " + srcEl.value.slice(srcEl.selectionEnd); srcEl.selectionStart = srcEl.selectionEnd = p + 4; }
+  tecla();
+});
+srcEl.addEventListener("input", () => { actualizarNums(); ultimoInput = performance.now(); });
+let ultimoInput = performance.now(), pistasIdle = 0;
+setInterval(() => {
+  if (state !== "codigo") return;
+  if (performance.now() - ultimoInput > 15000 && pistasIdle < PISTAS.length) {
+    linea(PISTAS[Math.max(pistasIdle, intentosCodigo)] || PISTAS[PISTAS.length - 1], "pista");
+    pistasIdle = Math.max(pistasIdle, intentosCodigo) + 1;
+    intentosCodigo = Math.max(intentosCodigo, pistasIdle);
+    ultimoInput = performance.now();
+    notif();
+  }
+}, 1000);
+
+function terminarJuego() {
+  state = "final"; setHint("");
+  srcEl.disabled = true;
+  setTimeout(() => {
+    startQueue([
+      "Entregado. Con siete segundos de sobra.",
+      "Me quedo mirando la pantalla…",
+      "…y la pantalla me mira de vuelta."
+    ], () => {
+      ideEl.style.display = "none";
+      thoughtEl.textContent = "";
+      // la cámara entra en la pantalla: la tarea era este mismo juego
+      animate(2600, k => { zoom = k * k; }, async () => {
+        try { await fetch(URL_REINICIAR, { method: "POST", headers: { "X-CSRFToken": CSRF } }); } catch (e) {}
+        try { ["pa.cap2", "pa.cap4.verdad", "pa.cap4.perro"].forEach(k => localStorage.removeItem(k)); } catch (e) {}
+        animate(900, k => { lid = 1 - k; }, () => { location.href = URL_INICIO; });
+      });
+    });
+  }, 1600);
+}
+
+// ---- Entradas ----
+addEventListener("keydown", e => {
+  startAudio();
+  if (document.activeElement === srcEl) return;
+  const k = e.key.toLowerCase();
+  if (state === "linterna") {
+    keysL.add(k); mouseL = null;
+    if (e.code === "Enter" || e.code === "Space") { e.preventDefault(); probarInterruptor(); }
+    return;
+  }
+  if (state === "vaso" && e.code === "Space") { e.preventDefault(); if (!e.repeat && !vertiendo) { vertiendo = true; startPour(); } return; }
+  if (e.repeat) return;
+  if (e.code === "Space" || e.code === "Enter") {
+    e.preventDefault();
+    if (state === "pensando") advanceQueue();
+    else if (state === "puerta") abrirPuerta();
+    else if (state === "pieza") irEscritorio();
+    else if (state === "prender") prenderPC();
+  }
+});
+addEventListener("keyup", e => {
+  keysL.delete(e.key.toLowerCase());
+  if (state === "vaso" && e.code === "Space") soltarVaso();
+});
+cv.addEventListener("pointermove", ev => {
+  if (state !== "linterna") return;
+  const b = cv.getBoundingClientRect();
+  mouseL = { x: (ev.clientX - b.left) * W / b.width, y: (ev.clientY - b.top) * H / b.height };
+});
+cv.addEventListener("pointerdown", () => {
+  startAudio();
+  if (state === "linterna") probarInterruptor();
+  else if (state === "vaso") { vertiendo = true; startPour(); }
+  else if (state === "pensando") advanceQueue();
+  else if (state === "puerta") abrirPuerta();
+  else if (state === "pieza") irEscritorio();
+  else if (state === "prender") prenderPC();
+});
+addEventListener("pointerup", () => { if (state === "vaso") soltarVaso(); });
+ideEl.addEventListener("pointerdown", ev => ev.stopPropagation());
+
+function update() {
+  if (state === "linterna") {
+    if (mouseL) { lx += (mouseL.x - lx) * 0.2; ly += (mouseL.y - ly) * 0.2; }
+    const v = 2.2;
+    if (keysL.has("a") || keysL.has("arrowleft")) lx -= v;
+    if (keysL.has("d") || keysL.has("arrowright")) lx += v;
+    if (keysL.has("w") || keysL.has("arrowup")) ly -= v;
+    if (keysL.has("s") || keysL.has("arrowdown")) ly += v;
+    lx = Math.max(0, Math.min(W, lx)); ly = Math.max(0, Math.min(H, ly));
+  }
+  if (state === "vaso" && vertiendo) {
+    const restante = disponible - usado;
+    if (restante > 0) { const d = Math.min(0.006, restante); agua += d; usado += d; }
+    else { vertiendo = false; stopPour(); soltarVaso(); }
+    if (agua > 1) { agua = 1; }
+  }
+}
+
+setHint("ESPACIO — abrir la puerta");
+function loop(t) { update(); draw(t); requestAnimationFrame(loop); }
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
