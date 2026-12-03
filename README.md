@@ -1,8 +1,10 @@
 # Purple Adventure (maze-game-django-opencv)
 
-Juego hecho con Django y OpenCV. F, estudiante de informática, sale del hospital con un efecto adverso del ciprofloxacino (iantinopsia): ve todo morado. Entre capítulo y capítulo hay un laberinto que se genera al azar y que dibuja el servidor: el navegador no pinta nada, cada vez que apretas una tecla el servidor arma la imagen con OpenCV y te la devuelve (el tiempo del juego está "discretizado").
+F, estudiante de informática, despierta en un hospital y algo no anda bien: todo se ve **morado**. Lo único que quiere es llegar a su casa. Pero el camino es largo, la noche es rara… y hay algo pendiente que se le está olvidando.
 
-![Selección de personaje](docs/seleccion.png)
+Una aventura corta en pixel art entre laberintos y capítulos, hecha con Django y OpenCV. Se juega mejor con audífonos. 🎧
+
+![Pantalla de inicio](docs/inicio.png)
 ![Laberinto](docs/laberinto.png)
 
 ## Cómo levantarlo
@@ -20,15 +22,7 @@ Eso es todo: al arrancar, el contenedor corre solo `migrate`, carga los personaj
 
 ## Cómo se juega
 
-1. **Inicio** (`/`): ENTER para empezar.
-2. **Selección**: F o el Profe. Si eliges al Profe, revisas tareas en el aula virtual… hasta que abres la de F y el juego te mete adentro como F.
-3. **Laberinto**: W A S D. Llega al tesoro (abajo a la derecha) para pasar al capítulo.
-4. **Capítulos** (ESPACIO / ENTER / clic para avanzar):
-   - **Cap. 1 – Camilla**: despiertas en el hospital, sales y te asalta un pastero (pelea 1P + pelea por turnos; ojo con el *antenazo*).
-   - **Cap. 2 – El paradero**: el teléfono con una cuenta atrás, el paradero y la micro. Tu decisión cambia diálogos del Cap. 3.
-   - **Cap. 3 – El almacén**: compras agua y peleas contra 3 a la vez (beat 'em up 2.5D). J golpe, K patada, L contraataque. Combo secreto: **↓ ↓ ↓ ← →**.
-   - **Cap. 4 – La reja**: chateas con tu mamá **escribiendo** (contarle la verdad o mentirle cambia qué sabes), decides si le das agua al perro y abres la reja con el teclado (pistas tipo Mastermind).
-   - **Cap. 5 – La tarea (final)**: entras a casa, buscas el interruptor con la linterna, sirves medio vaso de agua para la pastilla, en el baño te llega el recordatorio y en tu pieza prendes el PC y **escribes el código** (`print("tarea")`). Si no te sale te va dando pistas; al entregarla, la cámara se mete en la pantalla y vuelves al inicio.
+Elige personaje y llega al tesoro del laberinto con **W A S D**. Cada laberinto abre un capítulo: avanza con **ESPACIO / ENTER / clic**. Hay decisiones, peleas, cosas que escribir… y un combo secreto que no vamos a contar.
 
 ## Cómo funciona el laberinto
 

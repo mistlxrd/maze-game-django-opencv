@@ -43,6 +43,18 @@
     text-decoration: none; cursor: pointer;
   }
   #skip-test:hover { color: #e8d9ff; border-color: #c77dff; }
+  #audifonos {
+    position: absolute; inset: 0; z-index: 30; background: #07040d;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .7em;
+    color: #e8d9ff; font-family: "Courier New", monospace; text-align: center; cursor: pointer;
+    transition: opacity .8s;
+  }
+  #audifonos svg { width: clamp(60px, 11vw, 130px); image-rendering: pixelated; animation: lat 1.6s ease-in-out infinite; }
+  #audifonos .t { font-size: clamp(20px, 3.6vw, 42px); letter-spacing: .12em; text-shadow: 3px 3px 0 #2a1b45; }
+  #audifonos .s { font-size: clamp(12px, 1.7vw, 19px); color: #9d7bd8; }
+  #audifonos .k { margin-top: 1.4em; font-size: clamp(11px, 1.5vw, 17px); color: #9d7bd8; animation: blink 1.4s steps(2) infinite; }
+  #audifonos.fuera { opacity: 0; pointer-events: none; }
+  @keyframes lat { 50% { transform: scale(1.06); } }
   #hint {
     position: absolute; left: 0; right: 0; bottom: 4%; text-align: center;
     color: #9d7bd8; font: clamp(11px, 1.6vw, 18px) "Courier New", monospace;
@@ -68,6 +80,16 @@
     <div id="battle-menu"></div>
     <div id="hint"></div>
     <div id="scan"></div>
+    <div id="audifonos">
+      <svg viewBox="0 0 16 14" shape-rendering="crispEdges" aria-hidden="true">
+        <path fill="#c77dff" d="M4 1h8v1h2v2h1v4h-2V5h-1V3h-1V2H5v1H4v2H3v3H1V4h1V2h2z"/>
+        <path fill="#e8d9ff" d="M0 8h4v6H0zM12 8h4v6h-4z"/>
+        <path fill="#7a3cff" d="M1 9h2v4H1zM13 9h2v4h-2z"/>
+      </svg>
+      <div class="t">Usa audífonos</div>
+      <div class="s">Este juego se escucha tanto como se ve.</div>
+      <div class="k">ESPACIO o CLIC — continuar</div>
+    </div>
   </div>
 </div>
 
@@ -1627,6 +1649,21 @@ function terminarCapitulo() {
 }
 
 // ---- Entradas del jugador ----
+// Aviso de audífonos antes de empezar: la primera tecla o clic solo lo cierra (y prende el audio)
+const audifonosEl = document.getElementById("audifonos");
+let avisoAudifonos = true;
+function cerrarAvisoAudifonos(ev) {
+  if (!avisoAudifonos) return;
+  if (ev.type === "keydown" && ev.repeat) return;
+  ev.preventDefault(); ev.stopImmediatePropagation();
+  avisoAudifonos = false;
+  startAudio();
+  audifonosEl.classList.add("fuera");
+  setTimeout(() => audifonosEl.remove(), 900);
+}
+addEventListener("keydown", cerrarAvisoAudifonos, true);
+addEventListener("pointerdown", cerrarAvisoAudifonos, true);
+
 function onSpace() {
   startAudio();
   if (state === "cerrado") abrirOjos();
