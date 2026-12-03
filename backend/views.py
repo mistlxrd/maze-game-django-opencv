@@ -41,6 +41,14 @@ def ruta_imagen(personaje):
     # El ImageField guarda "static/archivo.png": se resuelve contra la carpeta del proyecto
     return BASE_DIR / Path(personaje.imagen.name)
 
+def url_imagen(personaje):
+    # ?v=<fecha de modificación>: si se cambia la imagen, el navegador no usa la copia vieja de su caché
+    try:
+        v = int(ruta_imagen(personaje).stat().st_mtime)
+    except OSError:
+        return personaje.imagen.url
+    return f"{personaje.imagen.url}?v={v}"
+
 def _cargar_sprite(ruta):
     if ruta not in _SPRITE_CACHE:
         img = leer_imagen(ruta)
@@ -117,7 +125,7 @@ def seleccion_personaje(request):
         foo = {
             "id": p.id,
             "nombre": p.nombre,
-            "imagen_url": p.imagen.url
+            "imagen_url": url_imagen(p)
         }
         
         personajes.append(foo)
@@ -207,7 +215,7 @@ def generar_imagen(request):
 def tablero(request):
     ps = PersonajeSeleccionado.objects.first()
     p = ps.seleccionado if ps else None
-    personaje_seleccionado = {"id": p.id, "nombre": p.nombre, "imagen_url": p.imagen.url} if p else None
+    personaje_seleccionado = {"id": p.id, "nombre": p.nombre, "imagen_url": url_imagen(p)} if p else None
     return render(request, "tablero.html", {
         "personaje_seleccionado": personaje_seleccionado,
         "laberinto_completado": ps.laberinto_completado if ps else False,
