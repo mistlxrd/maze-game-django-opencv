@@ -50,6 +50,7 @@
     let ultimoEnvio = 0;
     let completado = false;
     const INTERVALO_HOLD_MS = 55;
+    const INTERVALO_IDLE_MS = 140;
     const URL_CAPITULO = "{% url 'capitulo_ver' capitulo_actual %}";
 
     async function pedirFrame(tecla) {
@@ -73,7 +74,7 @@
     async function enviarMovimiento(tecla) {
         if (completado) return;
         if (enVuelo) {
-            pendiente = tecla;
+            if (tecla) pendiente = tecla;
             return;
         }
         enVuelo = true;
@@ -119,6 +120,8 @@
     function loopMovimiento(ahora) {
         if (!completado && !enVuelo && teclasActivas.length > 0 && (ahora - ultimoEnvio) >= INTERVALO_HOLD_MS) {
             enviarMovimiento(teclasActivas[teclasActivas.length - 1]);
+        } else if (!completado && !enVuelo && !document.hidden && teclasActivas.length === 0 && (ahora - ultimoEnvio) >= INTERVALO_IDLE_MS) {
+            enviarMovimiento("");   // sin moverse: el servidor dibuja otro cuadro y el tesoro sigue brillando
         }
         requestAnimationFrame(loopMovimiento);
     }

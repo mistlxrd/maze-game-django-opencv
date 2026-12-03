@@ -4,8 +4,10 @@ from django.http import HttpResponse, JsonResponse
 from django.views.decorators.http import require_POST
 from backend.generar_imagen.Jugador import Jugador
 from backend.generar_imagen.Laberinto import Laberinto, CELDA_W, CELDA_H, COLS, FILAS
+from backend.generar_imagen import Tesoro
 
 import os
+import time
 from pathlib import Path
 import numpy as np
 import json
@@ -59,18 +61,6 @@ def _cargar_sprite(ruta):
         _SPRITE_CACHE[ruta] = cv2.resize(img, (TAM_PERSONAJE, TAM_PERSONAJE), interpolation=cv2.INTER_NEAREST)
     return _SPRITE_CACHE[ruta]
 
-def _cargar_tesoro():
-    if "__tesoro__" not in _SPRITE_CACHE:
-        tesoro = leer_imagen(BASE_DIR / "tesoro.jpg")
-        if tesoro is None:
-            tesoro = np.full((TAM_PERSONAJE, TAM_PERSONAJE, 3), (0, 200, 255), dtype=np.uint8)
-        tesoro = cv2.resize(tesoro, (TAM_PERSONAJE, TAM_PERSONAJE))
-        capa_morada = np.full_like(tesoro, (216, 123, 157))  # #9d7bd8 en BGR
-        tesoro = cv2.addWeighted(tesoro, 0.55, capa_morada, 0.45, 0)
-        cv2.rectangle(tesoro, (0, 0), (TAM_PERSONAJE - 1, TAM_PERSONAJE - 1), (255, 125, 199), 2)
-        _SPRITE_CACHE["__tesoro__"] = tesoro
-    return _SPRITE_CACHE["__tesoro__"]
-
 def _obtener_base_laberinto(laberinto):
     primer_id = Pared.objects.values_list("id", flat=True).first()
     total = Pared.objects.count()
@@ -83,10 +73,9 @@ def _obtener_base_laberinto(laberinto):
         for gy in range(0, H, CELDA_H):
             cv2.line(fondo, (0, gy), (W, gy), (39, 13, 21), 1)
         laberinto.dibujar(fondo, paredes)
-        tesoro = _cargar_tesoro()
         tx = (COLS - 1) * CELDA_W + MARGEN
         ty = (FILAS - 1) * CELDA_H + MARGEN
-        fondo[ty:ty + tesoro.shape[0], tx:tx + tesoro.shape[1]] = tesoro
+        Tesoro.dibujar_cofre(fondo, tx, ty, TAM_PERSONAJE)
         _LABERINTO_CACHE.update({"clave": clave, "paredes": paredes, "fondo": fondo})
     return _LABERINTO_CACHE["fondo"].copy(), _LABERINTO_CACHE["paredes"]
 # Create your views here.
@@ -175,6 +164,7 @@ def generar_imagen(request):
 
         # 1. Copiar base cacheada del laberinto (con grilla y tesoro)
         img, paredes = _obtener_base_laberinto(laberinto)
+        Tesoro.brillo(img, tx, ty, TAM_PERSONAJE, time.time())   # el cofre late con luz propia
 
         # 2. Intento de movimiento
         ancho_p = personaje.shape[1]
@@ -228,7 +218,15 @@ def profe_revisando(request):
         "f_id": f_personaje.id if f_personaje else None,
     })
 
+def _capitulo_disponible(ps, num):
+    # Se puede ver un capítulo ya jugado, o el actual si ya se terminó su laberinto
+    if ps is None:
+        return False
+    return num < ps.capitulo_actual or (num == ps.capitulo_actual and ps.laberinto_completado)
+
 def capitulo_ver(request, num):
+    if not _capitulo_disponible(PersonajeSeleccionado.objects.first(), num):
+        return redirect("tablero")
     # Si existe capitulo_N.html se muestra; si no, la pantalla de "próximamente"
     plantilla = f"capitulo_{num}.html"
     try:
@@ -239,7 +237,8 @@ def capitulo_ver(request, num):
 
 def completar_capitulo(request, num):
     ps = PersonajeSeleccionado.objects.first()
-    if ps:
+    # Solo avanza si se está terminando el capítulo actual (no se puede saltar escribiendo la URL)
+    if ps and num == ps.capitulo_actual and ps.laberinto_completado:
         ps.capitulo_actual = num + 1
         nuevo_laberinto(ps)
     return redirect("tablero")
