@@ -35,6 +35,7 @@ Los choques se resuelven como rectángulos con min/max: si el personaje se va a 
 | Archivo | Qué hace |
 |---|---|
 | `backend/generar_imagen/Laberinto.py` | genera el laberinto, lo dibuja y resuelve los choques |
+| `backend/generar_imagen/Tesoro.py` | el cofre del tesoro en pixel art y su brillo |
 | `backend/views.py` | arma cada frame del laberinto, capítulos y progreso |
 | `backend/templates/inicio.html` | pantalla de título |
 | `backend/templates/profe_revisando.html` | la escena del Profe |
