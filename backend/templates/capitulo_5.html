@@ -70,7 +70,6 @@
       <div class="term" id="term"><span class="dim">$ python tarea3.py   (Ctrl+Enter o ▶ para ejecutar)</span>
 </div>
     </div>
-    <a id="skip-test" href="{% url 'inicio' %}">Saltar cap. (Test)</a>
     <div id="hint"></div>
     <div id="scan"></div>
   </div>
@@ -504,7 +503,7 @@ function prenderPC() {
   animate(700, k => { seat = 1 + 0.45 * k * k * (3 - 2 * k); });
   animate(2200, k => { boot = k; }, () => {
     ideEl.style.display = "flex";
-    const sk = document.getElementById("skip-test"); if (sk) sk.style.display = "none";
+
     srcEl.value = ""; actualizarNums();
     state = "codigo"; ultimoInput = performance.now();
     setTimeout(() => srcEl.focus(), 50);

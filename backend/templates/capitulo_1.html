@@ -34,6 +34,7 @@
   #battle-menu .b-opt { display: inline-block; margin: 0 .6em; padding: .15em .5em; cursor: pointer; color: #9d7bd8; }
   #battle-menu .b-opt::before { content: "\00a0\00a0"; }
   #battle-menu .b-opt.sel { color: #e8d9ff; }
+  #battle-menu .b-opt.off { color: #4a3577; text-decoration: line-through; }
   #battle-menu .b-opt.sel::before { content: "\25B6\00a0"; }
   #skip-test {
     position: absolute; top: 10px; right: 12px; z-index: 20;
@@ -65,7 +66,6 @@
       <div class="opt-row"><div class="opt" data-i="1">No abrir</div></div>
     </div>
     <div id="battle-menu"></div>
-    <a id="skip-test" href="{% url 'completar_capitulo' 1 %}">Saltar cap. (Test)</a>
     <div id="hint"></div>
     <div id="scan"></div>
   </div>
@@ -187,6 +187,7 @@ let cSteps5 = 0, s5p = 0, s5Target = 0, pasteroDist = 0, pasteroRecoil = 0, braw
 let fFist = 0, pFist = 0, spark1p = 0;
 let fHp = 100, pHp = 100, fLunge = 0, pLunge = 0, fGuard = false, pFlee = 0, bSel = 0, bBusy = false; // escena 6 (turnos)
 let fCharge = 0, hadouken = null, spark2d = null;
+let fAura = 0, hadoukenUsado = false;   // el Hadouken se puede usar una sola vez
 let pSmoke = 0, pBuff = false, usoAntena = 0, distortUntil = 0, humo6 = [];   // antenazo del pastero
 const battleMenuEl = document.getElementById("battle-menu");
 let windGain = null, droneGain = null, audioDead = false, stageVisible = true, lastFrame = 0;
@@ -1038,11 +1039,21 @@ function drawTurnBattle(t) {
   const fx = Math.round(58 + fLunge * 138) - 8;
   const fTop = 118 - F_SIDE.length * 2 + 4 + (Math.floor(t / 350) % 2);
   ctx.globalAlpha = 0.45; r(fx + 4, 120, 30, 3, "#07040d"); ctx.globalAlpha = 1;
-  if (fCharge > 0.05) {
-    ctx.globalAlpha = 0.35 * fCharge;
-    r(fx - 6, fTop - 6, 48, 74, "#c77dff");
-    ctx.globalAlpha = 0.5 * fCharge;
-    for (let i = 0; i < 6; i++) r(fx + ((t / 30 + i * 17) % 44) - 4, fTop + 64 - ((t / 12 + i * 23) % 70), 2, 4, "#e8d9ff");
+  const aura = Math.max(fAura, fCharge * 0.8);
+  if (aura > 0.03) {
+    const cx = fx + 18, cy = fTop + 34, pul = 1 + Math.sin(t / 90) * 0.06;
+    const g = ctx.createRadialGradient(cx, cy + 10, 4, cx, cy, 46 * pul);
+    g.addColorStop(0, `rgba(232,217,255,${0.6 * aura})`);
+    g.addColorStop(0.45, `rgba(199,125,255,${0.5 * aura})`);
+    g.addColorStop(1, "rgba(122,60,255,0)");
+    ctx.fillStyle = g; ctx.fillRect(cx - 50, cy - 56, 100, 106);
+    // lenguas de energía que suben
+    for (let i = 0; i < 10; i++) {
+      const k = ((t / 700 + i * 0.137) % 1);
+      const ex = cx - 18 + ((i * 37) % 36) + Math.sin(t / 120 + i) * 2;
+      ctx.globalAlpha = aura * (1 - k) * 0.9;
+      r(ex, cy + 30 - k * 70, 2, 5 - k * 3, i % 3 ? "#c77dff" : "#e8d9ff");
+    }
     ctx.globalAlpha = 1;
   }
   drawSprite(F_SIDE, PAL_F, fx, fTop, 2);
@@ -1096,6 +1107,9 @@ function drawTurnBattle(t) {
   // Proyectil Hadouken morado (habilidad ???)
   if (hadouken) {
     const hx = Math.round(hadouken.x), hy = Math.round(hadouken.y);
+    const hg = ctx.createRadialGradient(hx, hy, 2, hx, hy, 26);
+    hg.addColorStop(0, "rgba(232,217,255,.7)"); hg.addColorStop(1, "rgba(122,60,255,0)");
+    ctx.fillStyle = hg; ctx.fillRect(hx - 26, hy - 26, 52, 52);
     ctx.globalAlpha = 0.35; r(hx - 30, hy - 6, 34, 12, "#9d7bd8"); ctx.globalAlpha = 1;
     r(hx - 10, hy - 8, 20, 16, "#c77dff");
     r(hx - 5, hy - 4, 12, 8, "#e8d9ff");
@@ -1387,6 +1401,16 @@ function iniciarPelea1P() {
   setHint("W/S o 1/2 — elegir   •   ENTER — actuar");
 }
 
+function auraSound() {
+  if (!actx) return;
+  try {
+    const now = actx.currentTime, o = actx.createOscillator(), g = actx.createGain();
+    o.type = "triangle";
+    o.frequency.setValueAtTime(70, now); o.frequency.exponentialRampToValueAtTime(260, now + 1.6);
+    g.gain.setValueAtTime(0.0001, now); g.gain.exponentialRampToValueAtTime(0.12, now + 0.8); g.gain.exponentialRampToValueAtTime(0.0001, now + 1.8);
+    o.connect(g); g.connect(actx.destination); o.start(now); o.stop(now + 1.85);
+  } catch (e) {}
+}
 function energySound() {
   if (!actx) return;
   try {
@@ -1482,28 +1506,39 @@ const B_MOVES = [
     setTimeout(done, 800);
   }},
   { name: "Hadouken", run: (done) => {
-    fCharge = 1;
-    energySound();
-    showThought("¡Ha-dou-ken!");
+    hadoukenUsado = true;
+    showThought("¿Qué… es esta energía?");
+    auraSound();
+    animate(1300, k => { fAura = k; });
     setTimeout(() => {
-      hadouken = { x: 84, y: 100 };
-      animate(420, k => {
-        if (hadouken) hadouken.x = 84 + k * 150;
-      }, () => {
-        hadouken = null;
-        punchSound(); hitShake = 7; hitFlash = 1; spark2d = { x: 238, y: 100, life: 1.5 };
-        const dmg = 45 + Math.floor(Math.random() * 10);
-        pHp = Math.max(0, pHp - dmg);
-        showThought(`¡HADOUKEN MORADO! -${dmg} HP.`);
-        setTimeout(done, 900);
-      });
-    }, 320);
+      fCharge = 1;
+      energySound();
+      showThought("¡HADOUKEN!");
+      setTimeout(() => {
+        hadouken = { x: 84, y: 100 };
+        animate(420, k => {
+          if (hadouken) hadouken.x = 84 + k * 150;
+        }, () => {
+          hadouken = null;
+          punchSound(); hitShake = 7; hitFlash = 1; spark2d = { x: 238, y: 100, life: 1.5 };
+          const dmg = 45 + Math.floor(Math.random() * 10);
+          pHp = Math.max(0, pHp - dmg);
+          showThought(`Hadouken: -${dmg} HP.`);
+          setTimeout(() => {
+            showThought("…Mejor me lo guardo. Nadie me va a creer.");
+            animate(1100, k => { fAura = 1 - k; }, () => { fAura = 0; setTimeout(done, 700); });
+          }, 1100);
+        });
+      }, 320);
+    }, 1900);
   }}
 ];
 
 function renderBattleMenu() {
   battleMenuEl.innerHTML = B_MOVES.map((m, i) =>
-    `<span class="b-opt${i === bSel ? " sel" : ""}" data-bi="${i}">${m.name}</span>`
+    (i === 3 && hadoukenUsado)
+      ? `<span class="b-opt off${i === bSel ? " sel" : ""}" data-bi="${i}">Hadouken (guardado)</span>`
+      : `<span class="b-opt${i === bSel ? " sel" : ""}" data-bi="${i}">${m.name}</span>`
   ).join("");
   battleMenuEl.querySelectorAll(".b-opt").forEach((el, i) => {
     el.addEventListener("pointerdown", ev => {
@@ -1529,6 +1564,7 @@ function iniciarPeleaTurnos() {
 
 function ejecutarTurno(idx) {
   if (bBusy || state !== "pelea_turnos") return;
+  if (idx === 3 && hadoukenUsado) { showThought("No… me lo guardo. Una vez fue suficiente."); return; }
   bBusy = true;
   fGuard = false;
   battleMenuEl.style.display = "none";
