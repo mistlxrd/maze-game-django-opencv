@@ -19,14 +19,22 @@ from django.urls import path
 from django.conf import settings
 from django.conf.urls.static import static
 
-from backend.views import seleccion_personaje, seleccionar_personaje, generar_imagen, tablero
+from backend.views import (
+    inicio, seleccion_personaje, seleccionar_personaje, generar_imagen,
+    tablero, profe_revisando, capitulo_ver, completar_capitulo, reiniciar_partida,
+)
 
 urlpatterns = [
+    path('', inicio, name='inicio'),
     path('admin/', admin.site.urls),
     path('api/seleccion-personaje', seleccion_personaje, name='seleccion_personaje'),
     path('api/seleccionar-personaje/<int:id>', seleccionar_personaje, name='seleccionar_personaje'),
     path('api/generar-imagen', generar_imagen, name='generar_imagen'),
+    path('api/reiniciar-partida', reiniciar_partida, name='reiniciar_partida'),
     path('tablero', tablero, name='tablero'),
+    path('profe-revisando', profe_revisando, name='profe_revisando'),
+    path('capitulo/<int:num>', capitulo_ver, name='capitulo_ver'),
+    path('capitulo/completar/<int:num>', completar_capitulo, name='completar_capitulo'),
 ]
 
 if settings.DEBUG:

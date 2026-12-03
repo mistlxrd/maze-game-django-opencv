@@ -11,27 +11,28 @@ from backend.models import Personaje, PersonajeSeleccionado
 BASE_DIR = Path(__file__).resolve().parent
 
 PERSONAJES = {
-    "pepe": "personaje.png",
-    "samael": "unnamed.jpg",
-    "Don M": "dxcmkj8eb7yic_600.jpg",
-    "perro del ki": "perro_del_ki.jpg",
-    "perro enfasis": "perro_enfasis.jpeg",
-    "perro piruleta": "perro_piruleta.jpg",
-    "perro cowboy": "perro_cowboy.jpg",
+    "F": "f_pixel.png",
+    "Profe": "profe_pixel.png",
 }
+
+# Dejar solo los 2 personajes activos (F y Profe)
+Personaje.objects.exclude(nombre__in=PERSONAJES.keys()).delete()
 
 for nombre, archivo in PERSONAJES.items():
     if not (BASE_DIR / "static" / archivo).exists():
         raise FileNotFoundError(f"Falta static/{archivo}")
 
-    # Solo actualiza la imagen; la posición guardada no se toca si el personaje ya existe
+    # Actualiza imagen y velocidad; la posición guardada no se toca si el personaje ya existe
     Personaje.objects.update_or_create(
         nombre=nombre,
-        defaults={"imagen": (Path("static") / archivo).as_posix()},
+        defaults={
+            "velocidad": 30,
+            "imagen": (Path("static") / archivo).as_posix(),
+        },
         create_defaults={
             "x": 13,  # dentro de la primera celda del laberinto
             "y": 13,
-            "velocidad": 15,
+            "velocidad": 30,
             "imagen": (Path("static") / archivo).as_posix(),
         },
     )

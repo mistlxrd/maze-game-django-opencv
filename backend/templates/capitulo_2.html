@@ -1,0 +1,835 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Capítulo 2 – El paradero</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #07040d; overflow: hidden; }
+  #wrap { width: 100vw; height: 100vh; display: flex; align-items: center; justify-content: center; }
+  #stage { position: relative; aspect-ratio: 16 / 9; width: min(100vw, calc(100vh * 16 / 9)); }
+  canvas { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
+  #thought {
+    position: absolute; left: 8%; right: 8%; top: 18%; min-height: 3em;
+    color: #e8d9ff; text-align: center; letter-spacing: .05em;
+    font: clamp(14px, 2.4vw, 28px)/1.4 "Courier New", monospace;
+    text-shadow: 2px 2px 0 #2a1b45, 0 0 8px #2a1b45; pointer-events: none;
+  }
+  #choices {
+    position: absolute; left: 0; right: 0; top: 24%; display: none; text-align: center;
+    color: #e8d9ff; font: clamp(14px, 2.4vw, 28px)/1.6 "Courier New", monospace;
+    text-shadow: 2px 2px 0 #2a1b45, 0 0 8px #2a1b45; letter-spacing: .05em;
+  }
+  #choices .q { margin-bottom: .6em; }
+  #choices .opt { display: inline-block; min-width: 11em; padding: .15em .6em; cursor: pointer; color: #9d7bd8; }
+  #choices .opt::before { content: "\00a0\00a0"; }
+  #choices .opt.sel { color: #e8d9ff; }
+  #choices .opt.sel::before { content: "\25B6\00a0"; }
+  #choices .opt-row { display: block; }
+  #hint {
+    position: absolute; left: 0; right: 0; bottom: 4%; text-align: center;
+    color: #9d7bd8; font: clamp(11px, 1.6vw, 18px) "Courier New", monospace;
+    animation: blink 1.4s steps(2) infinite; pointer-events: none;
+  }
+  @keyframes blink { 50% { opacity: .25; } }
+  #scan {
+    position: absolute; inset: 0; pointer-events: none; mix-blend-mode: multiply;
+    background: repeating-linear-gradient(0deg, rgba(0,0,0,.22) 0 1px, transparent 1px 3px);
+  }
+  #skip-test {
+    position: absolute; top: 10px; right: 12px; z-index: 20;
+    padding: 4px 10px; background: rgba(12,7,22,0.8); color: #9d7bd8;
+    border: 1px solid #4a3577; font: 12px "Courier New", monospace;
+    text-decoration: none; cursor: pointer;
+  }
+  #skip-test:hover { color: #e8d9ff; border-color: #c77dff; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="stage">
+    <canvas id="c" width="320" height="180"></canvas>
+    <div id="thought"></div>
+    <div id="choices">
+      <div class="q">La micro abre su puerta frente a ti. ¿Subir?</div>
+      <div class="opt-row"><div class="opt sel" data-i="0">Subir a la micro</div></div>
+      <div class="opt-row"><div class="opt" data-i="1">Seguir caminando</div></div>
+    </div>
+    <a id="skip-test" href="{% url 'completar_capitulo' 2 %}">Saltar cap. (Test)</a>
+    <div id="hint"></div>
+    <div id="scan"></div>
+  </div>
+</div>
+
+<script>
+const NEXT_URL = "{% url 'completar_capitulo' 2 %}";
+const SKIN_COLOR = "#c9a0c8";
+
+const W = 320, H = 180;
+const cv = document.getElementById("c");
+const ctx = cv.getContext("2d");
+ctx.imageSmoothingEnabled = false;
+
+const thoughtEl = document.getElementById("thought");
+const choicesEl = document.getElementById("choices");
+const hintEl = document.getElementById("hint");
+const optEls = Array.from(document.querySelectorAll("#choices .opt"));
+
+const C = {
+  bg: "#0c0716", night: "#0a0620", moon: "#e8d9ff",
+  wall: "#2a1b45", wall2: "#241539", line: "#4a3577",
+  floor: "#1a1030", street: "#110b1e", glow: "#cdb6ff",
+  lamp: "#e8d9ff", lampOff: "#4a3d6b", phone: "#2b1d4a", screen: "#140928",
+  accent: "#c77dff", muted: "#9d7bd8"
+};
+
+function r(x, y, w, h, c) { ctx.fillStyle = c; ctx.fillRect(x | 0, y | 0, w | 0, h | 0); }
+function setHint(t) { hintEl.textContent = t; }
+// Brillo redondo (luz de farola, focos): degradado radial en vez de rectángulos
+function glow(x, y, rad, alpha, col) {
+  if (rad < 1) return;
+  const g = ctx.createRadialGradient(x, y, 0, x, y, rad);
+  g.addColorStop(0, col || "rgba(205,182,255," + alpha + ")");
+  g.addColorStop(1, "rgba(205,182,255,0)");
+  ctx.fillStyle = g; ctx.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+}
+
+// Letras de píxeles 3x5 para carteles (PARADERO, recorrido de la micro, validador)
+const GLYPHS = {
+  P: ["111","101","111","100","100"], A: ["010","101","111","101","101"],
+  R: ["110","101","110","101","101"], D: ["110","101","101","101","110"],
+  E: ["111","100","110","100","111"], O: ["111","101","101","101","111"],
+  S: ["111","100","111","001","111"], L: ["100","100","100","100","111"],
+  I: ["111","010","010","010","111"], N: ["101","111","111","101","101"],
+  U: ["101","101","101","101","111"], F: ["111","100","110","100","100"],
+  C: ["111","100","100","100","111"], T: ["111","010","010","010","010"],
+  "0": ["111","101","101","101","111"], "5": ["111","100","111","001","111"],
+  "6": ["111","100","111","101","111"], "4": ["101","101","111","001","001"],
+  "$": ["011","110","010","011","110"], "-": ["000","000","111","000","000"],
+  ":": ["000","010","000","010","000"], " ": ["000","000","000","000","000"]
+};
+function pixText(txt, x, y, s, col) {
+  ctx.fillStyle = col;
+  for (let i = 0; i < txt.length; i++) {
+    const g = GLYPHS[txt[i]] || GLYPHS[" "];
+    for (let ry = 0; ry < 5; ry++) for (let rx = 0; rx < 3; rx++)
+      if (g[ry][rx] === "1") ctx.fillRect(Math.round(x + (i * 4 + rx) * s), Math.round(y + ry * s), Math.ceil(s), Math.ceil(s));
+  }
+}
+function pixWidth(txt, s) { return (txt.length * 4 - 1) * s; }
+
+// Foto del perro con piruleta en baja resolución + tinte morado (fondo de pantalla del teléfono)
+const dogCanvas = document.createElement("canvas");
+dogCanvas.width = 28; dogCanvas.height = 28;
+const dctx = dogCanvas.getContext("2d");
+const dogImg = new Image();
+let dogReady = false;
+dogImg.onload = () => {
+  dctx.imageSmoothingEnabled = true;
+  dctx.drawImage(dogImg, 0, 0, 28, 28);
+  dctx.fillStyle = "rgba(122, 60, 255, 0.55)";
+  dctx.fillRect(0, 0, 28, 28);
+  dogReady = true;
+};
+dogImg.src = "{% static 'perro_piruleta.jpg' %}";
+
+const vignette = ctx.createRadialGradient(W / 2, H * 0.45, 22, W / 2, H * 0.45, 195);
+vignette.addColorStop(0, "rgba(4,2,9,0)");
+vignette.addColorStop(0.58, "rgba(4,2,9,.45)");
+vignette.addColorStop(1, "rgba(4,2,9,.95)");
+
+const SKY = ["#07040f", "#0a0618", "#0d0820", "#110a28", "#160e30"];
+const STARS = Array.from({ length: 22 }, (_, i) => [(i * 71 + 13) % 320, (i * 29 + 5) % 60]);
+const SKYLINE = [[0,30,40],[30,22,26],[52,34,48],[86,18,30],[104,36,22],[140,24,38],[164,30,28],[194,22,44],[216,34,30],[250,26,50],[276,22,26],[298,22,36]];
+
+let state = "caminando1";
+let scene = 1; // 1: calle, 2: teléfono, 3: paradero 1P, 4: interior micro 1P, 5: caminando sin micro
+let lid = 1, stepBob = 0;
+let sp = 0, sTarget = 0;
+let steps1 = 0, steps2 = 0, waitSteps = 0, steps5 = 0;
+let phoneY = 1, notifA = 0;
+let countdownSec = 254;
+let busZ = 0, doorOpen = 0, busAway = 0, boardP = 0;
+let rideT = 0, bipTries = 0, bipFlash = 0, bipMsg = "";
+let walkP = 0, walkTarget = 0, passBus = -1;
+let selected = 0;
+let typing = null, fullText = "";
+let queue = [], queueIdx = 0, onQueueDone = null;
+let actx = null, engineGain = null;
+
+// ---- Audio ----
+function startAudio() {
+  if (actx) { if (actx.state === "suspended") actx.resume(); return; }
+  try {
+    actx = new (window.AudioContext || window.webkitAudioContext)();
+    if (actx.state === "suspended") actx.resume();
+    const lp = actx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 460;
+    const g = actx.createGain(); g.gain.value = 0.08;
+    lp.connect(g); g.connect(actx.destination);
+    [55, 55.6, 82.4, 110].forEach(f => {
+      const o = actx.createOscillator(); o.type = "sawtooth"; o.frequency.value = f;
+      o.connect(lp); o.start();
+    });
+    // motor de la micro: ruido grave, en silencio hasta que aparece
+    const n = actx.sampleRate * 2;
+    const b = actx.createBuffer(1, n, actx.sampleRate), d = b.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+    const src = actx.createBufferSource(); src.buffer = b; src.loop = true;
+    const elp = actx.createBiquadFilter(); elp.type = "lowpass"; elp.frequency.value = 140;
+    engineGain = actx.createGain(); engineGain.gain.value = 0;
+    src.connect(elp); elp.connect(engineGain); engineGain.connect(actx.destination); src.start();
+  } catch (e) { actx = null; }
+}
+function setEngine(v) { if (engineGain) engineGain.gain.setTargetAtTime(v, actx.currentTime, 0.2); }
+function beep(freq = 320, dur = 0.04, vol = 0.06, type = "square") {
+  if (!actx) return;
+  try {
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = type; o.frequency.value = freq;
+    g.gain.setValueAtTime(vol, actx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime + dur);
+    o.connect(g); g.connect(actx.destination);
+    o.start(); o.stop(actx.currentTime + dur + 0.01);
+  } catch (e) {}
+}
+function noise(dur, type, freq, vol) {
+  if (!actx) return;
+  const n = Math.max(1, Math.floor(actx.sampleRate * dur));
+  const b = actx.createBuffer(1, n, actx.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 2);
+  const s = actx.createBufferSource(); s.buffer = b;
+  const f = actx.createBiquadFilter(); f.type = type; f.frequency.value = freq;
+  const g = actx.createGain(); g.gain.value = vol;
+  s.connect(f); f.connect(g); g.connect(actx.destination); s.start();
+}
+function footstep() { noise(0.09, "lowpass", 600, 0.6); }
+function busDoorSound() { noise(0.5, "highpass", 1800, 0.25); beep(140, 0.28, 0.06, "sawtooth"); }
+function bip(ok) { beep(ok ? 1320 : 330, ok ? 0.12 : 0.3, 0.09, ok ? "sine" : "square"); }
+function vibrate() { for (let i = 0; i < 3; i++) setTimeout(() => noise(0.12, "lowpass", 180, 0.5), i * 180); }
+
+// ---- Pensamientos ----
+function showThought(txt) {
+  clearInterval(typing);
+  fullText = txt; thoughtEl.textContent = "";
+  let i = 0;
+  typing = setInterval(() => {
+    i++;
+    thoughtEl.textContent = txt.slice(0, i);
+    const ch = txt[i - 1];
+    if (ch && ch !== " " && i % 2 === 0) beep(250 + (ch.charCodeAt(0) % 6) * 20, 0.03, 0.045);
+    if (i >= txt.length) { clearInterval(typing); typing = null; }
+  }, 26);
+}
+function startQueue(list, cb) {
+  queue = list; queueIdx = 0; onQueueDone = cb;
+  state = "pensando";
+  setHint("ENTER / clic — continuar");
+  showThought(queue[0]);
+}
+function advanceQueue() {
+  if (typing) { clearInterval(typing); typing = null; thoughtEl.textContent = fullText; return; }
+  queueIdx++;
+  if (queueIdx < queue.length) showThought(queue[queueIdx]);
+  else { thoughtEl.textContent = ""; setHint(""); const cb = onQueueDone; onQueueDone = null; if (cb) cb(); }
+}
+function animate(ms, fn, cb) {
+  const t0 = performance.now();
+  function step(now) {
+    const k = Math.min(1, (now - t0) / ms);
+    fn(k);
+    if (k < 1) requestAnimationFrame(step); else if (cb) cb();
+  }
+  requestAnimationFrame(step);
+}
+function blinkTo(sceneN, ms, cb) {
+  animate(ms, k => {
+    lid = k < 0.5 ? 1 - k / 0.5 : (k - 0.5) / 0.5;
+    if (k >= 0.5 && scene !== sceneN) scene = sceneN;
+  }, () => { lid = 1; if (cb) cb(); });
+}
+
+// ---- Piezas del escenario ----
+function drawSky(t, hz) {
+  for (let i = 0; i < SKY.length; i++) r(0, i * (hz / SKY.length), W, hz / SKY.length + 1, SKY[i]);
+  STARS.forEach((s, i) => { if (s[1] < hz - 20 && ((t / 520 + i) | 0) % 4) r(s[0], s[1], 1, 1, C.moon); });
+  glow(270, 21, 30, 0.18);
+  r(264, 14, 12, 14, C.moon); r(262, 16, 16, 10, C.moon); r(267, 18, 3, 3, "#cdb6ff");
+}
+function drawSkyline(t, hz) {
+  SKYLINE.forEach((b, i) => {
+    const top = hz - b[2];
+    r(b[0], top, b[1], b[2], i % 2 ? "#0d0819" : "#100a1f");
+    r(b[0], top, b[1], 1, "#2a1b45");
+    for (let wy = top + 4; wy < hz - 3; wy += 6)
+      for (let wx = b[0] + 3; wx < b[0] + b[1] - 3; wx += 5) {
+        const on = ((wx * 7 + wy * 11 + ((t / 2800) | 0) * (i + 1)) % 15) < 2;
+        r(wx, wy, 2, 3, on ? (i % 3 ? "#8c6bd6" : "#cdb6ff") : "#1a1230");
+      }
+  });
+}
+
+// ---- Escena 1 y 5: calle en perspectiva (veredas, solera, farolas con cono de luz, autos estacionados) ----
+function drawStreet(t, p) {
+  const hz = 86, cx = W / 2;
+  drawSky(t, hz);
+  drawSkyline(t, hz);
+  for (let y = hz; y < H; y++) {
+    const d = y - hz, rw = d * 1.35;
+    r(0, y, W, 1, "#1b1230");
+    r(cx - rw, y, 2 * rw, 1, C.street);
+    r(cx - rw - 2, y, 2, 1, "#4a3577"); r(cx + rw, y, 2, 1, "#4a3577");
+  }
+  ctx.globalAlpha = 0.25; r(0, hz - 3, W, 6, "#2a1b45"); ctx.globalAlpha = 1;
+  // líneas de la calle
+  for (let k = 0; k < 10; k++) {
+    const z = 1.4 + k * 1.1 - (p * 3.2) % 1.1;
+    if (z < 0.45) continue;
+    r(cx - Math.max(1, 6 / z) / 2, hz + 85 / z, Math.max(1, 6 / z), Math.max(1, 12 / z), "#4a3577");
+  }
+  // juntas de la vereda
+  for (let k = 0; k < 12; k++) {
+    const z = 0.8 + k * 0.7 - (p * 3.2) % 0.7;
+    if (z < 0.5) continue;
+    const y = hz + 85 / z, rw = (y - hz) * 1.35;
+    r(0, y, Math.max(0, cx - rw - 2), 1, "#150e27");
+    r(cx + rw + 2, y, W, 1, "#150e27");
+  }
+  // auto estacionado en la vereda derecha
+  const carZ = 4.2 - p * 3.2;
+  if (carZ > 0.7) {
+    const s = 1 / carZ, bx = cx + 105 * s, by = hz + 85 * s;
+    r(bx - 4 * s, by - 36 * s, 64 * s, 26 * s, "#2a1b45");
+    r(bx + 6 * s, by - 50 * s, 40 * s, 16 * s, "#241539");
+    r(bx + 10 * s, by - 47 * s, 32 * s, 10 * s, "#0a0620");
+    r(bx + 2 * s, by - 14 * s, 12 * s, 12 * s, "#07040d"); r(bx + 42 * s, by - 14 * s, 12 * s, 12 * s, "#07040d");
+    r(bx - 4 * s, by - 30 * s, 6 * s, 4 * s, "#7a3cff");
+  }
+  // farolas
+  [[3, -1], [3, 1], [6, -1], [6, 1], [9, -1], [9, 1], [12, -1], [12, 1]].forEach((q, i) => {
+    let z = q[0] - (p * 3.0) % 3;
+    if (z < 0.65) z += 12;
+    const sd = q[1];
+    const x = cx + sd * 150 / z, base = hz + 85 / z, top = hz - 100 / z;
+    const pw = Math.max(1, Math.round(4 / z));
+    r(x, top, pw, base - top, "#3a2d5c");
+    const hw = Math.max(3, 14 / z);
+    r(sd < 0 ? x : x - hw + pw, top, hw, Math.max(1, 4 / z), "#4a3d6b");
+    const on = Math.sin(t * 0.01 + i * 3.1) > (i === 3 ? 0.1 : -0.85);
+    if (on) {
+      const hx = sd < 0 ? x + hw / 2 : x - hw / 2 + pw;
+      glow(hx, top + 2, 46 / z, 0.22);
+      // cono de luz hacia el piso y charco de luz en la vereda
+      ctx.globalAlpha = 0.06;
+      for (let yy = top; yy < base; yy += 2) { const k = (yy - top) / (base - top); r(hx - (4 + 30 * k) / z, yy, (8 + 60 * k) / z, 2, C.glow); }
+      ctx.globalAlpha = 1;
+      ctx.save(); ctx.translate(hx, base); ctx.scale(1, 0.25); glow(0, 0, 44 / z, 0.3); ctx.restore();
+      ctx.globalAlpha = 0.8; r(hx - 6 / z, top + 1, 12 / z, Math.max(1, 3 / z), C.lamp); ctx.globalAlpha = 1;
+    }
+  });
+}
+
+// ---- Escena 2: teléfono en las manos, foto del perro, cuenta atrás y una notificación ----
+function drawPhone(t) {
+  drawStreet(t, sp);
+  ctx.globalAlpha = 0.6; r(0, 0, W, H, "#07040d"); ctx.globalAlpha = 1;
+  const pyOff = Math.round(phoneY * 150);
+  const px = 112, py = 14 + pyOff, pw = 96, ph = 158;
+  // brillo de la pantalla en la cara/manos
+  ctx.globalAlpha = 0.12; r(px - 40, py - 10, pw + 80, ph + 20, "#9d7bd8"); ctx.globalAlpha = 1;
+  // cuerpo del teléfono
+  r(px - 1, py - 1, pw + 2, ph + 2, "#0e0719");
+  r(px, py, pw, ph, C.phone);
+  r(px + 2, py + 2, pw - 4, ph - 4, "#1e1236");
+  r(px + 5, py + 6, pw - 10, ph - 14, C.screen);
+  r(px + pw / 2 - 8, py + 8, 16, 3, "#0e0719");   // cámara
+  // fondo: perro con piruleta
+  if (dogReady) { ctx.globalAlpha = 0.85; ctx.drawImage(dogCanvas, px + 5, py + 6, pw - 10, ph - 14); ctx.globalAlpha = 1; }
+  ctx.globalAlpha = 0.45; r(px + 5, py + 6, pw - 10, ph - 14, "#0c0716"); ctx.globalAlpha = 1;
+  ctx.globalAlpha = 0.25;
+  for (let y = py + 6; y < py + ph - 8; y += 2) r(px + 5, y, pw - 10, 1, "#0c0716");
+  ctx.globalAlpha = 1;
+  // barra de estado: sin señal y batería baja
+  ctx.font = "6px 'Courier New', monospace"; ctx.textBaseline = "top"; ctx.fillStyle = "#9d7bd8";
+  ctx.fillText("SIN SEÑAL", px + 8, py + 13);
+  r(px + pw - 22, py + 13, 12, 6, "#9d7bd8"); r(px + pw - 21, py + 14, 10, 4, C.screen); r(px + pw - 10, py + 15, 1, 2, "#9d7bd8");
+  if (((t / 500) | 0) % 2) r(px + pw - 21, py + 14, 2, 4, "#c77dff");
+  // cuenta atrás grande en vez de la hora
+  const mm = String(Math.floor(countdownSec / 60)).padStart(2, "0");
+  const ss = String(countdownSec % 60).padStart(2, "0");
+  ctx.textAlign = "center";
+  ctx.font = "bold 20px 'Courier New', monospace";
+  ctx.fillStyle = "#2a1b45"; ctx.fillText(`-${mm}:${ss}`, px + pw / 2 + 1, py + 31);
+  ctx.fillStyle = "#e8d9ff"; ctx.fillText(`-${mm}:${ss}`, px + pw / 2, py + 30);
+  ctx.font = "6px 'Courier New', monospace"; ctx.fillStyle = "#cdb6ff";
+  ctx.fillText("miércoles · ¿hora?", px + pw / 2, py + 52);
+  // notificación borrosa: algo importante que no se alcanza a leer
+  if (notifA > 0) {
+    const ny = py + 64 + (1 - notifA) * -14;
+    ctx.globalAlpha = notifA;
+    r(px + 9, ny, pw - 18, 26, "#2a1b45"); r(px + 9, ny, pw - 18, 1, "#6b5b95");
+    r(px + 13, ny + 4, 8, 8, "#c77dff"); r(px + 15, ny + 6, 4, 4, "#e8d9ff");
+    ctx.textAlign = "left"; ctx.fillStyle = "#e8d9ff"; ctx.fillText("Recordatorio", px + 24, ny + 4);
+    r(px + 24, ny + 13, 46, 2, "#6b5b95"); r(px + 13, ny + 18, 60, 2, "#6b5b95"); r(px + 13, ny + 21, 34, 2, "#6b5b95");
+    ctx.globalAlpha = 1;
+  }
+  ctx.textAlign = "left";
+  // linterna / cámara en la pantalla de bloqueo
+  r(px + 12, py + ph - 22, 10, 10, "#2a1b45"); r(px + pw - 22, py + ph - 22, 10, 10, "#2a1b45");
+  r(px + pw / 2 - 14, py + ph - 12, 28, 2, "#9d7bd8");
+  // manos sosteniendo el teléfono: palmas abajo, dedos envolviendo los bordes, pulgares sobre la pantalla
+  const SK = SKIN_COLOR, SD = "#a67fa8", SO = "#5a4270";
+  [-1, 1].forEach(sd => {
+    const edge = sd < 0 ? px : px + pw;
+    // dedos asomando por el costado
+    for (let i = 0; i < 4; i++) {
+      const fy = py + 58 + i * 13;
+      const fx = sd < 0 ? edge - 9 : edge;
+      r(fx - 1, fy - 1, 11, 11, SO); r(fx, fy, 9, 9, SK); r(sd < 0 ? fx + 6 : fx, fy + 1, 3, 7, SD);
+    }
+    // palma bajo el teléfono
+    const palmX = sd < 0 ? edge - 26 : edge - 14;
+    r(palmX - 1, py + 106, 42, 80, SO); r(palmX, py + 107, 40, 80, SK);
+    r(palmX + (sd < 0 ? 0 : 30), py + 107, 10, 80, SD);
+    // pulgar diagonal sobre la pantalla
+    for (let i = 0; i < 6; i++) {
+      const tx = sd < 0 ? px + 2 + i * 3 : px + pw - 13 - i * 3, ty = py + 104 - i * 4;
+      r(tx - 1, ty - 1, 12, 11, SO); r(tx, ty, 10, 9, SK);
+    }
+    r(sd < 0 ? px + 17 : px + pw - 27, py + 82, 8, 4, "#e8d9ff");   // uña
+  });
+  r(px - 24, py + 140, 30, 4, "#e8d9ff");   // cinta del suero que te quedó en la muñeca
+  // mangas de la bata
+  r(px - 34, py + 150, 46, 40, "#9d8ac8"); r(px + pw - 12, py + 150, 46, 40, "#9d8ac8");
+  r(px - 28, py + 160, 2, 2, "#cdb6ff"); r(px + pw + 8, py + 166, 2, 2, "#cdb6ff");
+}
+
+// ---- Escena 3: paradero en primera persona, la micro llega ----
+function drawBus(t, bx, by, bw, bh, sc) {
+  // carrocería
+  r(bx, by, bw, bh, "#1d1336");
+  r(bx + 2, by + 2, bw - 4, bh - 4, "#3b2a5e");
+  r(bx + 2, by + bh * 0.58, bw - 4, Math.max(2, bh * 0.08), "#6b5b95");   // franja lateral
+  // letrero de recorrido encendido
+  const sx = bx + bw * 0.1, sy = by + bh * 0.04, sw = bw * 0.42, sh = Math.max(5, bh * 0.1);
+  r(sx, sy, sw, sh, "#0c0716");
+  const ps = Math.max(0.6, sh / 7);
+  pixText("506", sx + ps * 2, sy + ps, ps, "#c77dff");
+  if (sw > pixWidth("506 PARADERO", ps)) pixText("    CENTRO", sx + ps * 2, sy + ps, ps, "#9d7bd8");
+  // parabrisas con limpiaparabrisas
+  const ww = bw * 0.5, wh = bh * 0.42, wx = bx + bw * 0.05, wy = by + bh * 0.16;
+  r(wx, wy, ww, wh, "#120924");
+  ctx.globalAlpha = 0.15; r(wx + ww * 0.1, wy + 2, ww * 0.12, wh - 4, "#e8d9ff"); ctx.globalAlpha = 1;
+  r(wx + ww * 0.2, wy + wh - 2, ww * 0.35, Math.max(1, sc), "#4a3577");
+  // chofer detrás del vidrio
+  if (busZ > 0.55) {
+    const dx = wx + ww * 0.35, dy = wy + wh * 0.18, ds = sc;
+    r(dx, dy, 18 * ds, 6 * ds, "#1a1030");
+    r(dx - 2 * ds, dy + 5 * ds, 22 * ds, 2 * ds, "#1a1030");
+    r(dx + 2 * ds, dy + 7 * ds, 14 * ds, 13 * ds, "#8f6fa0");
+    r(dx + 5 * ds, dy + 11 * ds, 2 * ds, 2 * ds, "#e8d9ff"); r(dx + 11 * ds, dy + 11 * ds, 2 * ds, 2 * ds, "#e8d9ff");
+    r(dx + 5 * ds, dy + 16 * ds, 8 * ds, 2 * ds, "#5a4270");   // bigote
+    r(dx - 4 * ds, dy + 20 * ds, 26 * ds, 20 * ds, "#4a3577");
+    r(dx - 10 * ds, dy + 24 * ds, 40 * ds, 4 * ds, "#0c0716");   // volante
+  }
+  // espejo lateral
+  r(bx - 6 * sc, by + bh * 0.2, 4 * sc, 2 * sc, "#2a1b45"); r(bx - 9 * sc, by + bh * 0.22, 5 * sc, 10 * sc, "#4a3577");
+  // puerta de subida con luz interior
+  const doorX = bx + bw * 0.62, doorY = by + bh * 0.16, doorW = bw * 0.28, doorH = bh * 0.76;
+  r(doorX, doorY, doorW, doorH, "#cdb6ff");
+  ctx.globalAlpha = 0.5; r(doorX, doorY, doorW, doorH, "#7a3cff"); ctx.globalAlpha = 1;
+  if (doorOpen > 0.2) {
+    r(doorX + 3, doorY + doorH - 16 * sc, doorW - 6, 5 * sc, "#4a3577");
+    r(doorX + 3, doorY + doorH - 8 * sc, doorW - 6, 5 * sc, "#6b5b95");
+    r(doorX + doorW * 0.7, doorY + 4, Math.max(1, sc * 2), doorH * 0.7, "#e8d9ff");   // pasamanos
+    ctx.globalAlpha = 0.25 * doorOpen; r(doorX - 10, doorY + doorH, doorW + 20, 14 * sc, "#cdb6ff"); ctx.globalAlpha = 1;
+  }
+  const leafW = Math.max(0, (doorW / 2) * (1 - doorOpen));
+  r(doorX, doorY, leafW, doorH, "#241539"); r(doorX + doorW - leafW, doorY, leafW, doorH, "#241539");
+  if (leafW > 2) { r(doorX + 2, doorY + 4, leafW - 4, doorH * 0.5, "#120924"); r(doorX + doorW - leafW + 2, doorY + 4, leafW - 4, doorH * 0.5, "#120924"); }
+  // parachoques, focos y ruedas
+  r(bx, by + bh - 6 * sc, bw * 0.6, 6 * sc, "#241539");
+  const fw = Math.max(4, 12 * sc), fh = Math.max(3, 6 * sc);
+  r(bx + bw * 0.06, by + bh * 0.74, fw, fh, "#e8d9ff"); r(bx + bw * 0.44, by + bh * 0.74, fw, fh, "#e8d9ff");
+  r(bx + bw * 0.24, by + bh * 0.8, bw * 0.12, Math.max(2, 4 * sc), "#0c0716");   // patente
+  r(bx + bw * 0.08, by + bh - 2, 22 * sc, 10 * sc, "#07040d"); r(bx + bw * 0.7, by + bh - 2, 22 * sc, 10 * sc, "#07040d");
+  // haces de luz de los focos en el asfalto
+  glow(bx + bw * 0.06 + fw / 2, by + bh * 0.74 + fh / 2, 26 * sc, 0.35);
+  glow(bx + bw * 0.44 + fw / 2, by + bh * 0.74 + fh / 2, 26 * sc, 0.35);
+  ctx.save(); ctx.translate(bx + bw * 0.3, by + bh + 8 * sc); ctx.scale(1, 0.22); glow(0, 0, bw * 0.45, 0.28); ctx.restore();
+}
+function drawBusStop1P(t) {
+  const hz = 86;
+  drawSky(t, hz);
+  drawSkyline(t, hz);
+  r(0, hz, W, 62, C.street);
+  for (let x = 0; x < W; x += 40) r(x + ((t / 400) % 1) * 0, hz + 30, 20, 2, "#2a1b45");
+  r(0, hz + 62, W, 4, "#4a3577");   // solera
+  r(0, hz + 66, W, 28, "#1b1230");
+  for (let x = 0; x < W; x += 24) r(x, hz + 66, 1, 28, "#150e27");
+
+  // micro llegando desde la izquierda hasta frenar frente a ti
+  if (busZ > 0 && busAway < 1) {
+    const sc = 0.2 + busZ * 0.62;
+    const bw = 270 * sc, bh = 136 * sc;
+    const bx = 30 - (1 - busZ) * 90 + busAway * 360;
+    const by = hz + 60 - bh + 10 * sc + Math.sin(t / 90) * (busZ < 1 || busAway > 0 ? 0.6 : 0.3);
+    drawBus(t, bx, by, bw, bh, sc);
+  }
+
+  // refugio del paradero en primer plano (derecha): techo, vidrio, banca y aviso luminoso
+  r(214, 8, 106, 6, "#2a1b45"); r(214, 14, 106, 2, "#4a3577");
+  r(218, 16, 3, 140, "#4a3577"); r(316, 16, 3, 140, "#4a3577");
+  ctx.globalAlpha = 0.12; r(221, 16, 95, 120, "#9d7bd8"); ctx.globalAlpha = 1;
+  ctx.globalAlpha = 0.18; r(232, 22, 3, 80, "#e8d9ff"); r(238, 22, 1, 80, "#e8d9ff"); ctx.globalAlpha = 1;
+  // aviso luminoso: "¿VES MORADO?"
+  const adOn = Math.sin(t * 0.004) > -0.9;
+  r(252, 30, 58, 76, "#1a1030");
+  r(254, 32, 54, 72, adOn ? "#5a3a9a" : "#2a1b45");
+  if (adOn) {
+    ctx.globalAlpha = 0.15; r(240, 24, 82, 90, "#c77dff"); ctx.globalAlpha = 1;
+    r(268, 46, 26, 14, "#e8d9ff"); r(276, 48, 10, 10, "#7a3cff"); r(279, 51, 4, 4, "#120924");   // ojo
+    ctx.font = "6px 'Courier New', monospace"; ctx.textAlign = "center"; ctx.textBaseline = "top";
+    ctx.fillStyle = "#e8d9ff"; ctx.fillText("¿VES MORADO?", 281, 68);
+    ctx.fillStyle = "#cdb6ff"; ctx.fillText("consulta a tu", 281, 80); ctx.fillText("médico", 281, 87);
+    ctx.textAlign = "left";
+  }
+  // banca
+  r(222, 128, 94, 4, "#6b5b95"); r(222, 132, 94, 2, "#4a3577");
+  r(228, 134, 3, 14, "#4a3577"); r(306, 134, 3, 14, "#4a3577");
+  // cartel PARADERO en el poste
+  r(198, 18, 4, 140, "#4a3577");
+  r(172, 20, 40, 18, "#0c0716"); r(173, 21, 38, 16, "#2a1b45");
+  pixText("PARADERO", 175, 23, 1, "#e8d9ff");
+  r(176, 31, 32, 3, "#9d7bd8");
+  // tus zapatillas y sombra (estás parado en la vereda)
+  r(140, 170, 18, 10, "#2a1b45"); r(162, 170, 18, 10, "#2a1b45");
+  r(140, 170, 18, 2, "#6b5b95"); r(162, 170, 18, 2, "#6b5b95");
+}
+
+// ---- Escena 4: dentro de la micro (primera persona), pasillo con asientos, pasamanos y validador ----
+function drawBusInside(t) {
+  const cx = 160, cy = 74;
+  r(0, 0, W, H, "#160d2b");
+  // techo
+  for (let y = 0; y < cy - 30; y++) r(0, y, W, 1, y % 6 === 0 ? "#2a1b45" : "#1d1336");
+  // luces del techo en perspectiva
+  for (let k = 1; k <= 5; k++) {
+    const s = 1 / k, w = 50 * s, y = cy - 30 - 34 * s;
+    r(cx - w / 2, y, w, Math.max(1, 4 * s), ((t / 3000 + k) | 0) % 7 ? "#cdb6ff" : "#4a3d6b");
+  }
+  ctx.globalAlpha = 0.06; r(60, 0, 200, 140, C.glow); ctx.globalAlpha = 1;
+  // ventanas laterales: luces de la calle pasando
+  const run = rideT * 60;
+  [-1, 1].forEach(sd => {
+    for (let k = 0; k < 4; k++) {
+      const z1 = 1 + k * 0.9, z2 = z1 + 0.7;
+      const x1 = cx + sd * 150 / z1, x2 = cx + sd * 150 / z2;
+      const y1 = cy - 42 / z1, y2 = cy + 4 / z1;
+      const xa = Math.min(x1, x2), wdt = Math.abs(x2 - x1);
+      r(xa, y1, wdt, y2 - y1, "#0a0620");
+      for (let j = 0; j < 3; j++) {
+        const ph = ((run / 40 + j * 0.37 + k * 0.21) % 1);
+        ctx.globalAlpha = 0.6;
+        r(xa + ph * wdt, y1 + (y2 - y1) * (0.3 + j * 0.2), Math.max(1, wdt * 0.12), 2, j === 1 ? "#c77dff" : "#cdb6ff");
+        ctx.globalAlpha = 1;
+      }
+      r(xa, y1, wdt, 1, "#4a3577"); r(xa, y2, wdt, 1, "#4a3577");
+    }
+  });
+  // pasillo
+  for (let y = cy + 6; y < H; y++) {
+    const d = y - cy, pw = 6 + d * 0.55;
+    r(0, y, W, 1, "#241539");
+    r(cx - pw, y, pw * 2, 1, "#120924");
+  }
+  for (let k = 1; k < 8; k++) { const y = cy + 6 + 90 / (k + 0.5); r(cx - 40 / k, y, 80 / k, 1, "#1d1336"); }
+  // asientos a ambos lados (del fondo hacia adelante)
+  for (let k = 5; k >= 1; k--) {
+    const s = 1.4 / k, base = cy + 6 + 60 * s;
+    [-1, 1].forEach(sd => {
+      const x = cx + sd * (30 + 40 * s);
+      const w = 56 * s, h = 52 * s;
+      const sx = sd < 0 ? x - w : x;
+      r(sx, base - h, w, h * 0.7, "#3b2a5e");
+      r(sx, base - h, w, Math.max(1, 3 * s), "#6b5b95");
+      r(sx, base - h * 0.3, w, h * 0.3, "#2a1b45");
+      // pasamanos vertical
+      const px = sd < 0 ? sx + w : sx;
+      r(px, cy - 30 - 30 * s, Math.max(1, 2 * s), base - (cy - 30 - 30 * s), "#8f7fb8");
+    });
+  }
+  // validador de tarjeta junto al chofer
+  const vx = 214, vy = 92;
+  r(vx + 10, vy + 28, 4, 60, "#8f7fb8");
+  r(vx, vy, 26, 30, "#2a1b45"); r(vx + 2, vy + 2, 22, 12, "#0b0620");
+  const okNow = bipFlash > 0 && bipMsg === "OK";
+  ctx.globalAlpha = 0.9;
+  if (bipFlash > 0) pixText(bipMsg, vx + 4, vy + 5, 1, okNow ? "#e8d9ff" : "#c77dff");
+  else pixText("$", vx + 10, vy + 5, 1, "#9d7bd8");
+  ctx.globalAlpha = 1;
+  r(vx + 5, vy + 17, 16, 9, bipFlash > 0 ? (okNow ? "#9d7bd8" : "#7a3cff") : "#4a3577");
+  if (bipFlash > 0) { ctx.globalAlpha = 0.3 * bipFlash; r(vx - 6, vy - 6, 38, 42, okNow ? "#e8d9ff" : "#7a3cff"); ctx.globalAlpha = 1; }
+  // chofer de espaldas a la izquierda con el espejo retrovisor
+  r(30, 92, 42, 70, "#3b2a5e"); r(30, 92, 42, 3, "#4a3577");
+  r(40, 74, 22, 20, "#241539"); r(38, 72, 26, 6, "#1a1030");
+  r(44, 92, 14, 3, "#8f6fa0");
+  r(70, 26, 34, 10, "#1a1030"); r(72, 28, 30, 6, "#0b0620");
+  r(80, 30, 3, 2, "#e8d9ff"); r(90, 30, 3, 2, "#e8d9ff");   // ojos del chofer en el espejo
+  r(60, 130, 60, 6, "#0c0716");   // volante
+  // traqueteo
+  if (state === "viaje") stepBob = Math.max(stepBob, Math.abs(Math.sin(t / 70)) * 0.8);
+}
+
+function draw(t) {
+  stepBob *= 0.85;
+  sp += (sTarget - sp) * 0.08;
+  walkP += (walkTarget - walkP) * 0.06;
+  if (bipFlash > 0) bipFlash *= 0.97;
+  if (bipFlash < 0.02) bipFlash = 0;
+  r(0, 0, W, H, C.bg);
+  const sx = Math.round(Math.sin(t / 1300)), sy = Math.round(Math.sin(t / 900));
+
+  if (scene === 1) {
+    ctx.save(); ctx.translate(sx, sy + Math.round(stepBob)); drawStreet(t, sp); ctx.restore();
+  } else if (scene === 2) {
+    drawPhone(t);
+  } else if (scene === 3) {
+    const zoom = 1 + boardP * 0.7;
+    ctx.save();
+    ctx.translate(W / 2, H / 2);
+    ctx.scale(zoom, zoom);
+    ctx.translate(-W / 2 - boardP * 44, -H / 2 + Math.round(stepBob));
+    drawBusStop1P(t);
+    ctx.restore();
+  } else if (scene === 4) {
+    rideT += state === "viaje" ? 0.016 : 0.004;
+    ctx.save(); ctx.translate(sx, sy + Math.round(stepBob)); drawBusInside(t); ctx.restore();
+  } else if (scene === 5) {
+    ctx.save(); ctx.translate(sx, sy + Math.round(stepBob)); drawStreet(t, 2 + walkP);
+    if (passBus >= 0) {   // la micro te pasa y se aleja por la calle: la ves de espaldas
+      const z = 0.9 + passBus * 7, sc2 = 1 / z;
+      const bw = 110 * sc2, bh = 96 * sc2;
+      const bx = 160 - 34 * sc2 - bw / 2, by = 86 + 85 * sc2 - bh;
+      ctx.globalAlpha = Math.max(0, 1 - passBus * 0.9);
+      r(bx, by, bw, bh, "#3b2a5e"); r(bx, by, bw, 4 * sc2, "#2a1b45");
+      r(bx + 8 * sc2, by + 10 * sc2, bw - 16 * sc2, 34 * sc2, "#0a0620");
+      r(bx + 8 * sc2, by + 10 * sc2, bw - 16 * sc2, 34 * sc2 * 0.2, "#cdb6ff");
+      pixText("506", bx + bw / 2 - pixWidth("506", 3 * sc2) / 2, by + 50 * sc2, 3 * sc2, "#c77dff");
+      r(bx + 4 * sc2, by + bh - 24 * sc2, 12 * sc2, 8 * sc2, "#c77dff"); r(bx + bw - 16 * sc2, by + bh - 24 * sc2, 12 * sc2, 8 * sc2, "#c77dff");
+      glow(bx + 10 * sc2, by + bh - 20 * sc2, 22 * sc2, 0.35); glow(bx + bw - 10 * sc2, by + bh - 20 * sc2, 22 * sc2, 0.35);
+      r(bx, by + bh - 8 * sc2, bw, 8 * sc2, "#241539");
+      r(bx + 10 * sc2, by + bh, 16 * sc2, 6 * sc2, "#07040d"); r(bx + bw - 26 * sc2, by + bh, 16 * sc2, 6 * sc2, "#07040d");
+      ctx.globalAlpha = 1;
+    }
+    // neblina morada
+    ctx.globalAlpha = 0.12 + 0.05 * Math.sin(t / 1300); r(0, 70, W, 40, "#9d7bd8"); ctx.globalAlpha = 1;
+    ctx.restore();
+  }
+
+  ctx.globalAlpha = 0.05 + Math.sin(t / 1500) * 0.025; r(0, 0, W, H, "#7a3cff"); ctx.globalAlpha = 1;
+  ctx.fillStyle = vignette;
+  ctx.fillRect(0, 0, W, H);
+
+  if (lid < 1) {
+    const h = Math.ceil((H / 2) * (1 - lid));
+    r(0, 0, W, h, "#000"); r(0, H - h, W, h, "#000");
+  }
+}
+
+setInterval(() => { if (countdownSec > 0) countdownSec--; }, 1000);
+
+// ---- Flujo ----
+function sacarTelefono() {
+  state = "sacando_tel"; setHint("");
+  vibrate();
+  scene = 2;
+  animate(450, k => { phoneY = 1 - k; }, () => {
+    startQueue([
+      "Algo vibra en el bolsillo.",
+      "¿Qué raro… qué hora será?",
+      "¿Por qué hay una cuenta atrás en vez de la hora?"
+    ], () => {
+      beep(880, 0.08, 0.06, "sine");
+      animate(400, k => { notifA = k; }, () => {
+        startQueue([
+          "Un recordatorio. No alcanzo a leerlo, las letras se mezclan con el morado.",
+          "Ni siquiera distingo bien la foto del perro…"
+        ], guardarTelefono);
+      });
+    });
+  });
+}
+function guardarTelefono() {
+  state = "guardando_tel"; setHint("");
+  animate(400, k => { phoneY = k; }, () => {
+    scene = 1; notifA = 0;
+    state = "caminando2";
+    setHint("ESPACIO — seguir caminando");
+  });
+}
+function llegarParadero() {
+  state = "transicion_paradero"; setHint("");
+  blinkTo(3, 900, () => {
+    state = "esperando";
+    setHint("ESPACIO — esperar en el paradero");
+  });
+}
+function llegarMicro() {
+  state = "llegando_micro"; setHint("");
+  setEngine(0.18);
+  animate(1700, k => { busZ = 1 - Math.pow(1 - k, 2); }, () => {
+    busDoorSound();
+    setEngine(0.1);
+    animate(500, k => { doorOpen = k; }, () => {
+      startQueue([
+        "La micro frena frente a ti y abre la puerta.",
+        "El chofer te mira desde el volante: «¿Vas para arriba?»"
+      ], () => {
+        state = "eleccion";
+        selected = 0;
+        choicesEl.style.display = "block";
+        optEls.forEach((el, i) => el.classList.toggle("sel", i === selected));
+        setHint("W/S o ↑/↓ — elegir   •   ENTER — confirmar");
+      });
+    });
+  });
+}
+function guardarEleccion(valor) {
+  // El capítulo 3 lee esto para cambiar una línea de diálogo
+  try { localStorage.setItem("pa.cap2", valor); } catch (e) {}
+}
+function confirmarEleccion(i) {
+  if (state !== "eleccion") return;
+  beep(420, 0.06, 0.08);
+  choicesEl.style.display = "none";
+  if (i === 0) {
+    guardarEleccion("micro");
+    state = "subiendo"; setHint("");
+    footstep();
+    animate(900, k => { boardP = k; stepBob = Math.sin(k * Math.PI * 3) * 3; }, () => {
+      footstep();
+      blinkTo(4, 600, () => {
+        boardP = 0;
+        startQueue(["Subes los escalones. No hay nadie más en los asientos.", "El chofer apunta el validador sin mirarte."], () => {
+          state = "pagar";
+          setHint("ESPACIO — pasar la tarjeta");
+        });
+      });
+    });
+  } else {
+    guardarEleccion("caminar");
+    state = "dejando_ir"; setHint("");
+    busDoorSound();
+    animate(400, k => { doorOpen = 1 - k; }, () => {
+      setEngine(0.22);
+      animate(900, k => { busAway = k; }, () => {
+        setEngine(0);
+        blinkTo(5, 900, () => {
+          startQueue(["Decides no subir. Prefieres caminar."], () => {
+            state = "caminando5";
+            setHint("ESPACIO — caminar");
+          });
+        });
+      });
+    });
+  }
+}
+// Validador: la primera vez rechaza la tarjeta (saldo negativo), la segunda el chofer te deja pasar
+function pasarTarjeta() {
+  bipTries++;
+  if (bipTries === 1) {
+    bip(false); bipMsg = "SALDO -40"; bipFlash = 1;
+    state = "pensando_pago";
+    startQueue(["«SALDO INSUFICIENTE». Claro. Ni la tarjeta me quiere hoy."], () => {
+      state = "pagar"; setHint("ESPACIO — intentar de nuevo");
+    });
+  } else {
+    bip(true); bipMsg = "OK"; bipFlash = 1;
+    state = "pensando_pago";
+    startQueue(["El chofer suspira: «Ya, pasa nomás, cabro. Te ves pésimo.»"], () => {
+      state = "viaje"; setHint("");
+      setEngine(0.16);
+      setTimeout(() => {
+        startQueue([
+          "Te sientas atrás. Las luces de la calle pasan como rayas moradas.",
+          "Unas cuadras después te bajas… todavía falta camino."
+        ], terminar);
+      }, 1600);
+    });
+  }
+}
+function caminar5() {
+  steps5++; walkTarget = steps5 * 0.5; stepBob = 3; footstep();
+  if (steps5 === 1) { passBus = 0; setEngine(0.2); animate(2200, k => { passBus = k; }, () => { passBus = -1; setEngine(0); }); }
+  if (steps5 === 2) showThought("La micro se pierde en la neblina morada.");
+  if (steps5 >= 4) {
+    state = "fin5"; setHint("");
+    setTimeout(() => startQueue(["Caminar me despeja. Un poco.", "Sigues hacia tu casa."], terminar), 600);
+  }
+}
+function terminar() {
+  state = "saliendo"; setHint("");
+  setEngine(0);
+  animate(1400, k => { lid = 1 - k; }, () => { if (NEXT_URL) location.href = NEXT_URL; });
+}
+
+function onSpace() {
+  startAudio();
+  if (state === "caminando1") {
+    steps1++; sTarget = steps1 / 4; stepBob = 3; footstep();
+    if (steps1 === 2) showThought("Qué calle tan larga…");
+    if (steps1 >= 4) { thoughtEl.textContent = ""; sacarTelefono(); }
+  } else if (state === "caminando2") {
+    steps2++; sTarget = 1 + steps2 / 3; stepBob = 3; footstep();
+    if (steps2 >= 3) llegarParadero();
+  } else if (state === "esperando") {
+    waitSteps++; beep(220, 0.04, 0.05);
+    if (waitSteps === 1) showThought("Hace frío aquí en el paradero…");
+    if (waitSteps === 2) showThought("El aviso de enfrente pregunta si veo morado. Qué gracioso.");
+    if (waitSteps >= 3) { thoughtEl.textContent = ""; llegarMicro(); }
+  } else if (state === "pagar") {
+    pasarTarjeta();
+  } else if (state === "caminando5") {
+    caminar5();
+  }
+}
+function onEnter() {
+  startAudio();
+  if (state === "pensando") advanceQueue();
+  else if (state === "eleccion") confirmarEleccion(selected);
+}
+
+addEventListener("keydown", e => {
+  if (e.repeat) return;
+  if (state === "eleccion") {
+    if (["ArrowUp", "KeyW", "ArrowDown", "KeyS"].includes(e.code)) {
+      e.preventDefault();
+      selected = (selected + 1) % 2;
+      optEls.forEach((el, i) => el.classList.toggle("sel", i === selected));
+      beep(340, 0.04, 0.06);
+      return;
+    }
+    if (e.code === "Digit1") { selected = 0; confirmarEleccion(0); return; }
+    if (e.code === "Digit2") { selected = 1; confirmarEleccion(1); return; }
+  }
+  if (e.code === "Space") { e.preventDefault(); if (state === "pensando") onEnter(); else onSpace(); }
+  else if (e.code === "Enter") { e.preventDefault(); onEnter(); }
+});
+optEls.forEach((el, i) => {
+  el.addEventListener("pointerdown", ev => {
+    ev.stopPropagation(); startAudio();
+    selected = i; confirmarEleccion(i);
+  });
+});
+addEventListener("pointerdown", () => {
+  if (state === "eleccion") return;
+  if (state === "pensando") onEnter(); else onSpace();
+});
+
+setHint("ESPACIO — caminar por la calle");
+function mainLoop(t) { draw(t); requestAnimationFrame(mainLoop); }
+requestAnimationFrame(mainLoop);
+</script>
+</body>
+</html>

@@ -1,6 +1,6 @@
-django
-dj-database-url
-psycopg2-binary
-pillow
-opencv-python-headless
-numpy
+Django==6.1.4
+dj-database-url==3.1.2
+psycopg2-binary==2.9.13
+pillow==13.0.0
+opencv-python-headless==5.1.0.95
+numpy==2.5.5

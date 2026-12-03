@@ -1,59 +1,52 @@
-# maze-game-django-opencv
+# Purple Adventure (maze-game-django-opencv)
 
-Juego de laberinto hecho con Django y OpenCV. El laberinto se genera al azar cada partida, eliges un personaje y tienes que llegar al tesoro. Lo curioso es que el navegador no dibuja nada: cada vez que apretas una tecla el servidor arma la imagen del juego con OpenCV y te la devuelve, o sea el tiempo del juego está "discretizado", el mundo solo avanza un paso por tecla.
+Juego hecho con Django y OpenCV. F, estudiante de informática, sale del hospital con un efecto adverso del ciprofloxacino (iantinopsia): ve todo morado. Entre capítulo y capítulo hay un laberinto que se genera al azar y que dibuja el servidor: el navegador no pinta nada, cada vez que apretas una tecla el servidor arma la imagen con OpenCV y te la devuelve (el tiempo del juego está "discretizado").
 
 ![Selección de personaje](docs/seleccion.png)
 ![Laberinto](docs/laberinto.png)
 
 ## Cómo levantarlo
 
-Necesitas Docker. Después corres esto en la carpeta del proyecto:
+Necesitas Docker (funciona igual en Windows, Linux y macOS). En la carpeta del proyecto:
 
 ```
 docker compose up -d --build
-docker compose exec api python manage.py migrate
-docker compose exec api python poblar_personajes.py
 ```
 
-- `migrate` crea las tablas en PostgreSQL.
-- `poblar_personajes.py` carga los personajes (incluidos los perros, sus fotos están en `static/`).
+Eso es todo: al arrancar, el contenedor corre solo `migrate`, carga los personajes (`poblar_personajes.py`) y levanta el servidor. Entra a **http://localhost:8000**.
 
-Y entras a **localhost:8000/api/seleccion-personaje**
-
-Si da error de conexión con la base de datos, cambia `db` por `localhost` en `juego/settings.py`.
+- La base de datos (PostgreSQL) solo se usa dentro de Docker, así no choca con un PostgreSQL que ya tengas instalado.
+- Si quieres correrlo sin Docker: instala `requirements.txt`, ten un PostgreSQL local con usuario `alumno` / clave `ldp` (o define `DATABASE_URL`) y corre `python manage.py migrate`, `python poblar_personajes.py` y `python manage.py runserver`.
 
 ## Cómo se juega
 
-- En la selección cambias de personaje con las flechas o con **A / D**, y le das a **Ir al tablero** (o Enter).
-- En el tablero te mueves con **W A S D**.
-- Llegas al tesoro (abajo a la derecha) y ganas.
-- Con **Exit** vuelves a la selección. Tu posición queda guardada, si no terminaste el laberinto sigue igual cuando vuelvas. Si lo terminaste, al salir se genera uno nuevo.
+1. **Inicio** (`/`): ENTER para empezar.
+2. **Selección**: F o el Profe. Si eliges al Profe, revisas tareas en el aula virtual… hasta que abres la de F y el juego te mete adentro como F.
+3. **Laberinto**: W A S D. Llega al tesoro (abajo a la derecha) para pasar al capítulo.
+4. **Capítulos** (ESPACIO / ENTER / clic para avanzar):
+   - **Cap. 1 – Camilla**: despiertas en el hospital, sales y te asalta un pastero (pelea 1P + pelea por turnos; ojo con el *antenazo*).
+   - **Cap. 2 – El paradero**: el teléfono con una cuenta atrás, el paradero y la micro. Tu decisión cambia diálogos del Cap. 3.
+   - **Cap. 3 – El almacén**: compras agua y peleas contra 3 a la vez (beat 'em up 2.5D). J golpe, K patada, L contraataque. Combo secreto: **↓ ↓ ↓ ← →**.
+   - **Cap. 4 – La reja**: chateas con tu mamá **escribiendo** (contarle la verdad o mentirle cambia qué sabes), decides si le das agua al perro y abres la reja con el teclado (pistas tipo Mastermind).
+   - **Cap. 5 – La tarea (final)**: entras a casa, buscas el interruptor con la linterna, sirves medio vaso de agua para la pastilla, en el baño te llega el recordatorio y en tu pieza prendes el PC y **escribes el código** (`print("tarea")`). Si no te sale te va dando pistas; al entregarla, la cámara se mete en la pantalla y vuelves al inicio.
 
 ## Cómo funciona el laberinto
 
-El tablero es una cuadrícula de 18 x 9 celdas de 60 px (162 celdas), o sea una imagen de 1080 x 540. Si lo piensas como un grafo, cada celda es un nodo y cada pared entre dos celdas vecinas es una arista.
+Cuadrícula de 18 x 9 celdas de 60 px (imagen de 1080 x 540). Cada celda es un nodo y cada pared entre vecinas una arista. Se genera con **DFS aleatorio** (recursive backtracker) en `backend/generar_imagen/Laberinto.py`: parte en (0,0), baraja las 4 direcciones, rompe la pared hacia un vecino no visitado y retrocede cuando no quedan. El resultado es un árbol: siempre hay exactamente un camino al tesoro. Las paredes se guardan en la tabla `Pared`.
 
-Para generarlo uso un **DFS aleatorio** (recursive backtracker), está en `backend/generar_imagen/Laberinto.py`:
-
-1. Parte en la celda (0,0) con todas las paredes puestas.
-2. Baraja las 4 direcciones y se mueve a un vecino que no haya visitado, rompiendo la pared entre los dos.
-3. Repite desde ahí. Si se queda sin vecinos libres se devuelve (backtracking) hasta encontrar otro camino.
-
-Como solo rompe paredes hacia celdas no visitadas, el resultado es un árbol: todas las celdas quedan conectadas y entre dos celdas hay **un solo camino**, así que siempre se puede llegar al tesoro. Con 162 celdas el camino al tesoro sale bien largo y enredado. Las paredes que quedan se guardan en la tabla `Pared` y se dibujan con una función que arma las líneas pixel por pixel.
-
-Para los choques se trata todo como rectángulos: si el personaje se va a meter en una pared, con min/max se deja justo al lado de ella en vez de cancelar el movimiento. El personaje mide 38 px y avanza 15 px por tecla (4 teclas = 1 celda), así cabe por los pasillos de 55 px.
+Los choques se resuelven como rectángulos con min/max: si el personaje se va a meter en una pared, queda justo al lado en vez de cancelar el movimiento.
 
 ## Archivos importantes
 
 | Archivo | Qué hace |
 |---|---|
 | `backend/generar_imagen/Laberinto.py` | genera el laberinto, lo dibuja y resuelve los choques |
-| `backend/generar_imagen/Jugador.py` | mueve al personaje y no lo deja salirse de la imagen |
-| `backend/views.py` | arma cada frame, detecta cuando ganas y reinicia el laberinto |
-| `backend/templates/seleccion_personaje.html` | la selección de personajes en carrusel |
-| `backend/templates/tablero.html` | el tablero, manda las teclas y muestra la imagen |
-| `poblar_personajes.py` | carga los personajes en la base de datos |
+| `backend/views.py` | arma cada frame del laberinto, capítulos y progreso |
+| `backend/templates/inicio.html` | pantalla de título |
+| `backend/templates/profe_revisando.html` | la escena del Profe |
+| `backend/templates/capitulo_N.html` | cada capítulo (canvas 320x180 pixel art) |
+| `poblar_personajes.py` | carga F y el Profe en la base de datos |
 
 ## Tecnologías
 
-Python, Django, OpenCV, NumPy, PostgreSQL, Docker Compose, HTML/CSS/JS.
+Python, Django, OpenCV, NumPy, PostgreSQL, Docker Compose, HTML/CSS/JS (Canvas + Web Audio).

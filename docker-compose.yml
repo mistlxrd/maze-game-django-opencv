@@ -2,6 +2,8 @@ services:
   api:
     build: .
     ports: ["8000:8000"]
+    environment:
+      DATABASE_URL: postgres://alumno:ldp@db:5432/postgres
     volumes:
     - .:/api
     depends_on:
@@ -9,7 +11,8 @@ services:
         condition: service_healthy
   db:
     image: postgres:16
-    ports: ["5432:5432"]
+    # Sin "ports": la base solo se usa dentro de Docker, así no choca con un PostgreSQL
+    # que ya esté instalado en Linux/macOS usando el puerto 5432
     environment:
       POSTGRES_PASSWORD: ldp
       POSTGRES_USER: alumno
@@ -19,7 +22,6 @@ services:
       interval: 3s
       timeout: 3s
       retries: 10
-
     volumes: ["db_data:/var/lib/postgresql/data"]
 volumes:
   db_data:

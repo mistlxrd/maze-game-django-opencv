@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Purple Adventure</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #07040d; overflow: hidden; }
+  #wrap { width: 100vw; height: 100vh; display: flex; align-items: center; justify-content: center; }
+  #stage { position: relative; aspect-ratio: 16 / 9; width: min(100vw, calc(100vh * 16 / 9)); }
+  canvas { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
+  #menu {
+    position: absolute; left: 0; right: 0; top: 60%; text-align: center;
+    color: #e8d9ff; font: clamp(14px, 2.4vw, 28px)/1.7 "Courier New", monospace;
+    text-shadow: 2px 2px 0 #2a1b45, 0 0 8px #2a1b45; letter-spacing: .08em;
+    transition: opacity .5s;
+  }
+  #menu .opt { display: inline-block; min-width: 10em; cursor: pointer; color: #9d7bd8; }
+  #menu .opt::before { content: "\00a0\00a0"; }
+  #menu .opt.sel { color: #e8d9ff; }
+  #menu .opt.sel::before { content: "\25B6\00a0"; }
+  #menu .row { display: block; }
+  #thought {
+    position: absolute; left: 9%; right: 9%; top: 30%; min-height: 3em;
+    color: #e8d9ff; text-align: center; letter-spacing: .05em;
+    font: clamp(14px, 2.4vw, 28px)/1.45 "Courier New", monospace;
+    text-shadow: 2px 2px 0 #2a1b45, 0 0 8px #2a1b45; pointer-events: none;
+  }
+  #thought .dim { color: #9d7bd8; }
+  #hint {
+    position: absolute; left: 0; right: 0; bottom: 4%; text-align: center;
+    color: #9d7bd8; font: clamp(11px, 1.6vw, 18px) "Courier New", monospace;
+    animation: blink 1.4s steps(2) infinite; pointer-events: none;
+  }
+  #credit {
+    position: absolute; right: 2%; bottom: 2%; color: #4a3577;
+    font: clamp(9px, 1.1vw, 13px) "Courier New", monospace; pointer-events: none;
+  }
+  @keyframes blink { 50% { opacity: .25; } }
+  #scan {
+    position: absolute; inset: 0; pointer-events: none; mix-blend-mode: multiply;
+    background: repeating-linear-gradient(0deg, rgba(0,0,0,.22) 0 1px, transparent 1px 3px);
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="stage">
+    <canvas id="c" width="320" height="180"></canvas>
+    <div id="thought"></div>
+    <div id="menu">
+      <div class="row"><span class="opt sel" data-i="0">Iniciar</span></div>
+      <div class="row"><span class="opt" data-i="1">Saltar intro</span></div>
+    </div>
+    <div id="hint"></div>
+    <div id="credit">ciprofloxacino 500 mg · c/12 h</div>
+    <div id="scan"></div>
+  </div>
+</div>
+
+<script>
+const URL_SELECCION = "{% url 'seleccion_personaje' %}";
+
+// Intro: se escribe letra a letra después de elegir "Iniciar"
+const LORE = [
+  "F, estudiante de informática, despertó en un hospital.",
+  "Una infección urinaria. Le pusieron ciprofloxacino.",
+  "Efecto adverso poco común: iantinopsia.",
+  "Todo lo que ve se tiñe de morado.",
+  "…aunque ese no es el único problema aquí dentro."
+];
+
+const W = 320, H = 180;
+const cv = document.getElementById("c");
+const ctx = cv.getContext("2d");
+ctx.imageSmoothingEnabled = false;
+const thoughtEl = document.getElementById("thought");
+const hintEl = document.getElementById("hint");
+const menuEl = document.getElementById("menu");
+const optEls = Array.from(document.querySelectorAll("#menu .opt"));
+
+function r(x, y, w, h, c) { ctx.fillStyle = c; ctx.fillRect(x | 0, y | 0, w | 0, h | 0); }
+
+// ---- Fuente de píxeles 5x7 para el título ----
+const FONT = {
+  P: ["11110","10001","10001","11110","10000","10000","10000"],
+  U: ["10001","10001","10001","10001","10001","10001","01110"],
+  R: ["11110","10001","10001","11110","10100","10010","10001"],
+  L: ["10000","10000","10000","10000","10000","10000","11111"],
+  E: ["11111","10000","10000","11110","10000","10000","11111"],
+  A: ["01110","10001","10001","11111","10001","10001","10001"],
+  D: ["11110","10001","10001","10001","10001","10001","11110"],
+  V: ["10001","10001","10001","10001","01010","01010","00100"],
+  N: ["10001","11001","10101","10011","10001","10001","10001"],
+  T: ["11111","00100","00100","00100","00100","00100","00100"],
+  " ": ["00000","00000","00000","00000","00000","00000","00000"]
+};
+function textWidth(txt, s) { return txt.length * 6 * s - s; }
+// "low" pinta las dos filas de abajo de cada letra en otro tono (degradado de cartel CRT)
+function drawText(txt, x, y, s, col, low) {
+  for (let i = 0; i < txt.length; i++) {
+    const g = FONT[txt[i]];
+    for (let ry = 0; ry < 7; ry++) {
+      ctx.fillStyle = low && ry >= 5 ? low : col;
+      for (let rx = 0; rx < 5; rx++)
+        if (g[ry][rx] === "1") ctx.fillRect(x + (i * 6 + rx) * s, y + ry * s, s, s);
+    }
+  }
+}
+
+// ---- Escena: ventana del hospital de noche, suero y monitor ----
+const SKY = ["#07040f", "#0a0618", "#0d0820", "#110a28", "#160e30", "#1b1238"];
+const SKYLINE = [[0,26,40],[24,18,28],[40,30,52],[68,16,34],[82,34,24],[114,22,44],[134,28,30],[160,18,56],[176,30,36],[204,24,46],[226,18,30],[242,32,50],[272,20,38],[290,30,28]];
+const STARS = Array.from({ length: 34 }, (_, i) => [(i * 73) % 320, (i * 37) % 70]);
+const DUST = Array.from({ length: 26 }, (_, i) => ({ x: (i * 97) % 320, y: (i * 53) % 180, v: 0.04 + (i % 5) * 0.02 }));
+
+let lid = 0, state = "despertando", sel = 0, glitch = 0, lastBeat = -1, fadeOut = 0;
+let typing = null, fullText = "", loreIdx = 0;
+
+function trace(i, t) {
+  const p = ((((t / 1000) - i * 0.03) % 1.1) + 1.1) % 1.1 / 1.1;
+  if (p < 0.05) return -8 * (p / 0.05);
+  if (p < 0.10) return -8 + 14 * ((p - 0.05) / 0.05);
+  if (p < 0.14) return 6 * (1 - (p - 0.10) / 0.04);
+  return 0;
+}
+
+function drawCity(t) {
+  for (let i = 0; i < SKY.length; i++) r(0, i * 20, W, 21, SKY[i]);
+  STARS.forEach((s, i) => { if (((t / 600 + i) | 0) % 5) r(s[0], s[1], 1, 1, "#cdb6ff"); });
+  // luna con halo
+  ctx.globalAlpha = 0.05; r(232, 6, 56, 52, "#cdb6ff");
+  ctx.globalAlpha = 0.08; r(242, 14, 36, 36, "#cdb6ff"); ctx.globalAlpha = 1;
+  r(252, 22, 16, 20, "#e8d9ff"); r(250, 24, 20, 16, "#e8d9ff"); r(256, 26, 4, 4, "#cdb6ff");
+  // edificios con ventanas que se prenden y apagan
+  SKYLINE.forEach((b, i) => {
+    const top = 120 - b[2];
+    r(b[0], top, b[1], b[2], i % 2 ? "#0d0819" : "#100a1f");
+    r(b[0], top, b[1], 1, "#33224f"); r(b[0], top, 1, b[2], "#241a40");
+    // ventanas apagadas en grilla y unas pocas prendidas
+    for (let wy = top + 5; wy < 114; wy += 7)
+      for (let wx = b[0] + 3; wx < b[0] + b[1] - 3; wx += 6) {
+        const on = ((wx * 7 + wy * 13 + ((t / 3000) | 0) * (i + 1)) % 17) < 2;
+        r(wx, wy, 3, 3, on ? (i % 3 ? "#8c6bd6" : "#cdb6ff") : "#1a1230");
+      }
+  });
+  // antena con luz roja (que acá es morada)
+  r(166, 52, 1, 12, "#2a1b45");
+  if (((t / 700) | 0) % 2) r(165, 50, 3, 3, "#c77dff");
+  // calle con autos lejanos
+  r(0, 120, W, 8, "#120a20");
+  const carX = (t / 18) % 400 - 40;
+  r(carX, 123, 10, 3, "#2a1b45"); r(carX + 9, 124, 2, 1, "#e8d9ff");
+  const car2 = 360 - (t / 26) % 420;
+  r(car2, 125, 10, 3, "#2a1b45"); r(car2 - 1, 126, 2, 1, "#c77dff");
+}
+
+function drawRoomFrame(t) {
+  // pared interior alrededor de la ventana
+  r(0, 0, W, 8, "#2a1b45"); r(0, 128, W, 52, "#2a1b45");
+  r(0, 0, 18, H, "#2a1b45"); r(W - 18, 0, 18, H, "#2a1b45");
+  // marco de la ventana y travesaños
+  r(18, 8, W - 36, 3, "#6b5b95"); r(18, 125, W - 36, 3, "#6b5b95");
+  r(18, 8, 3, 120, "#6b5b95"); r(W - 21, 8, 3, 120, "#6b5b95");
+  r(158, 8, 3, 120, "#54457a");
+  // reflejo del vidrio
+  ctx.globalAlpha = 0.07;
+  for (let i = 0; i < 3; i++) r(40 + i * 9, 14 + i * 4, 3, 60, "#e8d9ff");
+  ctx.globalAlpha = 1;
+  // repisa de la ventana
+  r(10, 128, W - 20, 5, "#54457a"); r(10, 128, W - 20, 1, "#8f7fb8");
+  // vaso con agua y caja de pastillas en la repisa
+  r(206, 118, 8, 10, "#4a3d6b"); r(207, 121, 6, 7, "#9d7bd8"); r(207, 121, 6, 1, "#e8d9ff");
+  r(220, 120, 18, 8, "#e8d9ff"); r(221, 121, 16, 3, "#c77dff"); r(222, 125, 8, 1, "#4a3577");
+  // pared con zócalo
+  r(0, 133, W, 47, "#241539");
+  r(0, 150, W, 1, "#1a1030");
+}
+
+function drawIV(t) {
+  const px = 44;
+  r(px, 20, 2, 160, "#4a3d6b"); r(px - 10, 20, 22, 2, "#4a3d6b");
+  r(px - 8, 24, 18, 26, "#d9cff0"); r(px - 7, 25, 16, 24, "#9d7bd8");
+  r(px - 5, 28, 4, 1, "#e8d9ff"); r(px - 5, 31, 6, 1, "#e8d9ff");
+  r(px, 50, 2, 4, "#c9b8ee"); r(px - 1, 54, 4, 10, "#d9cff0"); r(px, 55, 2, 8, "#0b0620");
+  const dy = (t / 650) % 1;
+  r(px, 55 + dy * 7, 1, 1, "#e8d9ff");
+  // tubo que baja hacia la cama
+  for (let y = 64; y < 180; y++) r(px + Math.round(Math.sin(y / 20) * 3), y, 1, 1, "#c9b8ee");
+}
+
+function drawMonitor(t) {
+  const x = 246, y = 140, w = 62, h = 34;
+  r(x, y, w, h, "#3a2d5c"); r(x + 3, y + 3, w - 6, h - 9, "#0b0620");
+  const mid = y + 3 + ((h - 9) >> 1);
+  let prev = mid;
+  for (let i = 0; i < w - 6; i++) {
+    const yy = Math.round(mid + trace(i * 36 / (w - 6), t) * 0.9);
+    r(x + 3 + i, Math.min(yy, prev), 1, Math.abs(yy - prev) + 1, "#c77dff");
+    prev = yy;
+  }
+  r(x + 4, y + h - 5, 10, 2, "#9d7bd8"); r(x + w - 8, y + h - 5, 3, 2, ((t / 550) | 0) % 2 ? "#c77dff" : "#4a3577");
+}
+
+function drawBedEdge(t) {
+  // borde de la cama en primer plano con la manta respirando
+  const br = Math.round(Math.sin(t / 900));
+  for (let x = 60; x < 236; x++) {
+    const y0 = 160 + br - 6 * Math.exp(-Math.pow((x - 150) / 50, 2));
+    r(x, y0, 1, H - y0, "#7a62b0"); r(x, y0, 1, 1, "#a590d6");
+  }
+  r(60, 168, 176, 2, "#6650a0");
+}
+
+function drawTitle(t) {
+  const s = 3;
+  const l1 = "PURPLE", l2 = "ADVENTURE";
+  const y1 = 22 + Math.round(Math.sin(t / 1100) * 1.5), y2 = y1 + 26;
+  const x1 = (W - textWidth(l1, s)) >> 1, x2 = (W - textWidth(l2, s)) >> 1;
+  // placa oscura detrás del título
+  ctx.globalAlpha = 0.55; r(x2 - 10, y1 - 8, textWidth(l2, s) + 20, 60, "#07040d"); ctx.globalAlpha = 1;
+  // brillo
+  ctx.globalAlpha = 0.18 + Math.sin(t / 400) * 0.05;
+  drawText(l1, x1 - 1, y1 - 1, s, "#c77dff"); drawText(l1, x1 + 1, y1 + 1, s, "#c77dff");
+  drawText(l2, x2 - 1, y2 - 1, s, "#c77dff"); drawText(l2, x2 + 1, y2 + 1, s, "#c77dff");
+  ctx.globalAlpha = 1;
+  // sombra dura
+  drawText(l1, x1 + 3, y1 + 3, s, "#2a1b45"); drawText(l2, x2 + 3, y2 + 3, s, "#2a1b45");
+  // relleno con dos tonos (franja inferior más oscura, como cartel CRT)
+  drawText(l1, x1, y1, s, "#e8d9ff", "#b392ec"); drawText(l2, x2, y2, s, "#e8d9ff", "#b392ec");
+}
+
+function applyGlitch() {
+  // desplaza franjas horizontales del cuadro: efecto de señal que falla
+  const n = 3 + (Math.random() * 4 | 0);
+  for (let i = 0; i < n; i++) {
+    const y = Math.random() * H | 0, h = 2 + (Math.random() * 8 | 0), dx = (Math.random() * 16 - 8) | 0;
+    ctx.drawImage(cv, 0, y, W, h, dx, y, W, h);
+  }
+  ctx.globalAlpha = 0.12; r(0, 0, W, H, "#7a3cff"); ctx.globalAlpha = 1;
+}
+
+const vignette = ctx.createRadialGradient(W / 2, H * 0.45, 30, W / 2, H * 0.45, 200);
+vignette.addColorStop(0, "rgba(4,2,9,0)");
+vignette.addColorStop(0.6, "rgba(4,2,9,.4)");
+vignette.addColorStop(1, "rgba(4,2,9,.95)");
+
+function draw(t) {
+  r(0, 0, W, H, "#0c0716");
+  const sx = Math.round(Math.sin(t / 1300)), sy = Math.round(Math.sin(t / 900));
+  ctx.save(); ctx.translate(sx, sy);
+  drawCity(t); drawRoomFrame(t); drawIV(t); drawMonitor(t); drawBedEdge(t);
+  ctx.restore();
+
+  // polvo flotando en la luz de la luna
+  DUST.forEach(d => {
+    d.y -= d.v; d.x += Math.sin((t / 1000) + d.y) * 0.05;
+    if (d.y < 0) d.y = H;
+    ctx.globalAlpha = 0.35; r(d.x, d.y, 1, 1, "#cdb6ff"); ctx.globalAlpha = 1;
+  });
+
+  // durante la intro el título se apaga para dejar leer
+  if (state !== "intro" && state !== "saliendo") drawTitle(t);
+  else { ctx.globalAlpha = 0.55; r(0, 0, W, H, "#07040d"); ctx.globalAlpha = 1; }
+
+  if (Math.random() < 0.006) glitch = 6 + (Math.random() * 6 | 0);
+  if (glitch > 0) { glitch--; applyGlitch(); }
+
+  ctx.globalAlpha = 0.05 + Math.sin(t / 1500) * 0.025; r(0, 0, W, H, "#7a3cff"); ctx.globalAlpha = 1;
+  ctx.fillStyle = vignette; ctx.fillRect(0, 0, W, H);
+
+  const cover = 1 - lid;
+  if (cover > 0) {
+    const th = Math.ceil(cover * H / 2);
+    r(0, 0, W, th, "#07040d"); r(0, H - th, W, th, "#07040d");
+  }
+  if (fadeOut > 0) { ctx.globalAlpha = fadeOut; r(0, 0, W, H, "#07040d"); ctx.globalAlpha = 1; }
+
+  const beat = Math.floor(t / 1100);
+  if (beat !== lastBeat) { lastBeat = beat; beep(880, 0.12, 0.05, "sine"); }
+}
+
+// ---- Audio (el navegador lo permite solo después de la primera tecla o clic) ----
+let actx = null;
+function startAudio() {
+  if (actx) { if (actx.state === "suspended") actx.resume(); return; }
+  try {
+    actx = new (window.AudioContext || window.webkitAudioContext)();
+    const lp = actx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 480;
+    const g = actx.createGain(); g.gain.value = 0.0001;
+    lp.connect(g); g.connect(actx.destination);
+    g.gain.linearRampToValueAtTime(0.09, actx.currentTime + 2.5);
+    [55, 55.7, 82.4, 110, 164.8].forEach(f => {
+      const o = actx.createOscillator(); o.type = "sawtooth"; o.frequency.value = f;
+      o.connect(lp); o.start();
+    });
+  } catch (e) { actx = null; }
+}
+function beep(freq, dur, vol, type) {
+  if (!actx || actx.state !== "running") return;
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.type = type || "square"; o.frequency.value = freq;
+  g.gain.setValueAtTime(vol, actx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime + dur);
+  o.connect(g); g.connect(actx.destination);
+  o.start(); o.stop(actx.currentTime + dur + 0.01);
+}
+function tick(ch) {
+  const vocal = "aeiouáéíóú".indexOf(ch.toLowerCase()) >= 0;
+  beep(200 + (ch.toLowerCase().charCodeAt(0) % 12) * 22 * (vocal ? 1.25 : 1), vocal ? 0.08 : 0.04, vocal ? 0.09 : 0.06);
+}
+
+// ---- Menú e intro ----
+function pintarMenu() { optEls.forEach((el, i) => el.classList.toggle("sel", i === sel)); }
+function showThought(text) {
+  clearInterval(typing);
+  fullText = text; thoughtEl.textContent = "";
+  let i = 0;
+  typing = setInterval(() => {
+    thoughtEl.textContent = fullText.slice(0, ++i);
+    if (fullText[i - 1] && fullText[i - 1] !== " ") tick(fullText[i - 1]);
+    if (i >= fullText.length) { clearInterval(typing); typing = null; }
+  }, 34);
+}
+function animate(ms, fn, done) {
+  const t0 = performance.now();
+  (function step(now) {
+    const k = Math.min(1, (now - t0) / ms);
+    fn(k);
+    if (k < 1) requestAnimationFrame(step); else if (done) done();
+  })(t0);
+}
+function elegir(i) {
+  if (state !== "menu") return;
+  startAudio();
+  beep(520, 0.08, 0.08);
+  glitch = 10;
+  if (i === 0) {
+    state = "intro"; loreIdx = 0;
+    menuEl.style.opacity = 0; menuEl.style.pointerEvents = "none";
+    setHint("ENTER — seguir   •   ESC — saltar");
+    showThought(LORE[0]);
+  } else {
+    salir();
+  }
+}
+function avanzarIntro() {
+  if (typing) { clearInterval(typing); typing = null; thoughtEl.textContent = fullText; return; }
+  loreIdx++;
+  if (loreIdx >= LORE.length) { salir(); return; }
+  showThought(LORE[loreIdx]);
+}
+function salir() {
+  if (state === "saliendo") return;
+  state = "saliendo"; setHint(""); thoughtEl.textContent = "";
+  menuEl.style.opacity = 0;
+  // los ojos se cierran y se pasa a la selección de personaje
+  animate(1100, k => { lid = 1 - k; }, () => { location.href = URL_SELECCION; });
+}
+function setHint(s) { hintEl.textContent = s; }
+
+addEventListener("keydown", e => {
+  if (e.repeat) return;
+  startAudio();
+  if (state === "menu") {
+    if (["ArrowUp", "ArrowDown", "KeyW", "KeyS"].includes(e.code)) { e.preventDefault(); sel = 1 - sel; pintarMenu(); beep(340, 0.04, 0.06); return; }
+    if (e.code === "Enter" || e.code === "Space") { e.preventDefault(); elegir(sel); }
+  } else if (state === "intro") {
+    if (e.code === "Escape") salir();
+    else if (e.code === "Enter" || e.code === "Space") { e.preventDefault(); avanzarIntro(); }
+  }
+});
+optEls.forEach((el, i) => el.addEventListener("pointerdown", ev => { ev.stopPropagation(); sel = i; pintarMenu(); elegir(i); }));
+addEventListener("pointerdown", () => { startAudio(); if (state === "intro") avanzarIntro(); });
+
+// Los ojos se abren al cargar
+menuEl.style.opacity = 0;
+animate(1600, k => { lid = k * k * (3 - 2 * k); }, () => {
+  state = "menu"; menuEl.style.opacity = 1; pintarMenu();
+  setHint("↑ ↓ — elegir   •   ENTER — confirmar");
+});
+function loop(t) { draw(t); requestAnimationFrame(loop); }
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

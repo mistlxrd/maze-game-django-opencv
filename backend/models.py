@@ -14,6 +14,7 @@ class Personaje(models.Model):
 class PersonajeSeleccionado(models.Model):
     seleccionado = models.ForeignKey('Personaje', on_delete=models.CASCADE)
     laberinto_completado = models.BooleanField(default=False)
+    capitulo_actual = models.IntegerField(default=1)
 
 class Pared(models.Model):
     x = models.IntegerField(default=50)

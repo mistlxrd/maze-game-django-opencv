@@ -8,13 +8,16 @@ COLS = 18
 FILAS = 9
 GROSOR = 5
 
+# Paleta morada (BGR para OpenCV, alineada con camilla.html)
+COLOR_PARED_BGR = (149, 91, 107)   # #6b5b95
+
 ## Dibuja linea horizontal discretizada usando segmentos verticales contiguos
-def dibujar_linea_horizontal_arcaica(img, x_inicio, y, largo, grosor=GROSOR, color=(100, 200, 100)):
+def dibujar_linea_horizontal_arcaica(img, x_inicio, y, largo, grosor=GROSOR, color=COLOR_PARED_BGR):
     for x in range(x_inicio, x_inicio + largo):
         cv2.line(img, (x, y), (x, y + grosor), color, 1)
 
 ## Dibuja linea vertical discretizada usando segmentos horizontales contiguos
-def dibujar_linea_vertical_arcaica(img, x, y_inicio, alto, grosor=GROSOR, color=(100, 200, 100)):
+def dibujar_linea_vertical_arcaica(img, x, y_inicio, alto, grosor=GROSOR, color=COLOR_PARED_BGR):
     for y in range(y_inicio, y_inicio + alto):
         cv2.line(img, (x, y), (x + grosor, y), color, 1)
 
@@ -73,16 +76,17 @@ class Laberinto:
                     )
 
     ## Dibuja todas las paredes activas en el lienzo de OpenCV
-    def dibujar(self, img):
-        for p in Pared.objects.all():
-            if p.ancho > p.alto:
-                dibujar_linea_horizontal_arcaica(img, p.x, p.y, p.ancho, p.alto)
-            else:
-                dibujar_linea_vertical_arcaica(img, p.x, p.y, p.alto, p.ancho)
+    def dibujar(self, img, paredes=None):
+        if paredes is None:
+            paredes = Pared.objects.all()
+        for p in paredes:
+            img[p.y:p.y + p.alto, p.x:p.x + p.ancho] = COLOR_PARED_BGR
 
     ## Ajusta posicion con min/max para quedar al ras al chocar
-    def resolver_colision(self, x_actual, y_actual, x_nuevo, y_nuevo, ancho_p, alto_p, key, velocidad):
-        for p in Pared.objects.all():
+    def resolver_colision(self, x_actual, y_actual, x_nuevo, y_nuevo, ancho_p, alto_p, key, velocidad, paredes=None):
+        if paredes is None:
+            paredes = Pared.objects.all()
+        for p in paredes:
             solapan_x = (x_nuevo < p.x + p.ancho) and (p.x < x_nuevo + ancho_p)
             solapan_y = (y_nuevo < p.y + p.alto) and (p.y < y_nuevo + alto_p)
 

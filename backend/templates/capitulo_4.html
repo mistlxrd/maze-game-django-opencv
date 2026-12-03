@@ -1,0 +1,666 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Capítulo 4 – La reja</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #07040d; overflow: hidden; }
+  #wrap { width: 100vw; height: 100vh; display: flex; align-items: center; justify-content: center; }
+  #stage { position: relative; aspect-ratio: 16 / 9; width: min(100vw, calc(100vh * 16 / 9)); }
+  canvas { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
+  #thought {
+    position: absolute; left: 8%; right: 8%; top: 14%; min-height: 3em;
+    color: #e8d9ff; text-align: center; letter-spacing: .05em;
+    font: clamp(14px, 2.3vw, 27px)/1.4 "Courier New", monospace;
+    text-shadow: 2px 2px 0 #2a1b45, 0 0 8px #2a1b45; pointer-events: none;
+  }
+  #choices {
+    position: absolute; left: 0; right: 0; top: 22%; display: none; text-align: center;
+    color: #e8d9ff; font: clamp(14px, 2.3vw, 27px)/1.6 "Courier New", monospace;
+    text-shadow: 2px 2px 0 #2a1b45, 0 0 8px #2a1b45; letter-spacing: .05em;
+  }
+  #choices .q { margin-bottom: .6em; }
+  #choices .opt { display: inline-block; min-width: 11em; padding: .1em .6em; cursor: pointer; color: #9d7bd8; }
+  #choices .opt::before { content: "\00a0\00a0"; }
+  #choices .opt.sel { color: #e8d9ff; }
+  #choices .opt.sel::before { content: "\25B6\00a0"; }
+  #choices .opt-row { display: block; }
+  #hint {
+    position: absolute; left: 0; right: 0; bottom: 4%; text-align: center;
+    color: #9d7bd8; font: clamp(11px, 1.6vw, 18px) "Courier New", monospace;
+    animation: blink 1.4s steps(2) infinite; pointer-events: none;
+  }
+  @keyframes blink { 50% { opacity: .25; } }
+  #scan {
+    position: absolute; inset: 0; pointer-events: none; mix-blend-mode: multiply;
+    background: repeating-linear-gradient(0deg, rgba(0,0,0,.22) 0 1px, transparent 1px 3px);
+  }
+  #skip-test {
+    position: absolute; top: 10px; right: 12px; z-index: 20;
+    padding: 4px 10px; background: rgba(12,7,22,0.8); color: #9d7bd8;
+    border: 1px solid #4a3577; font: 12px "Courier New", monospace;
+    text-decoration: none; cursor: pointer;
+  }
+  /* ---- Chat del teléfono (se escribe de verdad) ---- */
+  #chat {
+    position: absolute; left: 36%; width: 28%; top: 6%; height: 84%; display: none;
+    flex-direction: column; background: #140928; border: 3px solid #2b1d4a;
+    border-radius: 10px; box-shadow: 0 0 0 2px #0e0719, 0 0 30px rgba(122,60,255,.35);
+    font: clamp(10px, 1.25vw, 15px)/1.35 "Courier New", monospace; color: #e8d9ff; overflow: hidden;
+  }
+  #chat .top { padding: .5em .7em; background: #2a1b45; display: flex; align-items: center; gap: .5em; }
+  #chat .top .av { width: 1.8em; height: 1.8em; border-radius: 50%; background: #c77dff; display: grid; place-items: center; color: #120924; font-weight: bold; }
+  #chat .top small { display: block; color: #9d7bd8; font-size: .8em; }
+  #chat .msgs { flex: 1; overflow-y: auto; padding: .6em; display: flex; flex-direction: column; gap: .45em; scrollbar-width: none; }
+  #chat .b { max-width: 85%; padding: .35em .6em; border-radius: 8px; word-wrap: break-word; animation: pop .18s ease-out; }
+  #chat .b.mama { align-self: flex-start; background: #2a1b45; border-bottom-left-radius: 2px; }
+  #chat .b.yo { align-self: flex-end; background: #6b4ab0; border-bottom-right-radius: 2px; }
+  #chat .b.typing { color: #9d7bd8; font-style: italic; }
+  @keyframes pop { from { transform: scale(.85); opacity: 0; } }
+  #chat form { display: flex; gap: .3em; padding: .45em; background: #1e1236; }
+  #chat input, #conserje input {
+    flex: 1; min-width: 0; background: #0c0716; color: #e8d9ff; border: 1px solid #4a3577;
+    border-radius: 6px; padding: .4em .5em; font: inherit; outline: none;
+  }
+  #chat input:focus, #conserje input:focus { border-color: #c77dff; box-shadow: 0 0 6px #7a3cff; }
+  #chat button, #conserje button {
+    background: #7a3cff; color: #e8d9ff; border: 0; border-radius: 6px; padding: 0 .7em; font: inherit; cursor: pointer;
+  }
+  #chat input:disabled { opacity: .4; }
+  /* ---- Diálogo con el conserje ---- */
+  #conserje {
+    position: absolute; left: 22%; right: 22%; bottom: 14%; display: none;
+    background: rgba(12,7,22,.92); border: 2px solid #4a3577; padding: .7em;
+    font: clamp(11px, 1.5vw, 18px)/1.4 "Courier New", monospace; color: #e8d9ff;
+  }
+  #conserje form { display: flex; gap: .4em; margin-top: .5em; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="stage">
+    <canvas id="c" width="320" height="180"></canvas>
+    <div id="thought"></div>
+    <div id="choices">
+      <div class="q">Un perro te mira. Tiene una piruleta en el hocico… y sed.</div>
+      <div class="opt-row"><div class="opt sel" data-i="0">Darle un poco de agua</div></div>
+      <div class="opt-row"><div class="opt" data-i="1">Guardarla para la pastilla</div></div>
+    </div>
+    <div id="chat">
+      <div class="top"><div class="av">M</div><div>Mamá<small id="estado">en línea</small></div></div>
+      <div class="msgs" id="msgs"></div>
+      <form id="chat-form" autocomplete="off">
+        <input id="chat-in" maxlength="80" placeholder="Escribe…" disabled>
+        <button type="submit">➤</button>
+      </form>
+    </div>
+    <div id="conserje">
+      <div id="conserje-txt"></div>
+      <form id="conserje-form" autocomplete="off">
+        <input id="conserje-in" maxlength="40" placeholder="Responde escribiendo…">
+        <button type="submit">OK</button>
+      </form>
+    </div>
+    <a id="skip-test" href="{% url 'completar_capitulo' 4 %}">Saltar cap. (Test)</a>
+    <div id="hint"></div>
+    <div id="scan"></div>
+  </div>
+</div>
+
+<script>
+const NEXT_URL = "{% url 'completar_capitulo' 4 %}";
+const SKIN = "#c9a0c8";
+const CODIGO = "1407";   // cumpleaños de la mamá: 14 de julio
+
+const W = 320, H = 180;
+const cv = document.getElementById("c");
+const ctx = cv.getContext("2d");
+ctx.imageSmoothingEnabled = false;
+const thoughtEl = document.getElementById("thought");
+const hintEl = document.getElementById("hint");
+const choicesEl = document.getElementById("choices");
+const optEls = Array.from(document.querySelectorAll("#choices .opt"));
+const chatEl = document.getElementById("chat"), msgsEl = document.getElementById("msgs");
+const chatIn = document.getElementById("chat-in"), chatForm = document.getElementById("chat-form");
+const estadoEl = document.getElementById("estado");
+const conserjeEl = document.getElementById("conserje"), conserjeTxt = document.getElementById("conserje-txt");
+const conserjeIn = document.getElementById("conserje-in"), conserjeForm = document.getElementById("conserje-form");
+
+function r(x, y, w, h, c) { ctx.fillStyle = c; ctx.fillRect(x | 0, y | 0, w | 0, h | 0); }
+function poly(pts, c) { ctx.fillStyle = c; ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]); ctx.closePath(); ctx.fill(); }
+function glow(x, y, rad, alpha) {
+  if (rad < 1) return;
+  const g = ctx.createRadialGradient(x, y, 0, x, y, rad);
+  g.addColorStop(0, `rgba(205,182,255,${alpha})`); g.addColorStop(1, "rgba(205,182,255,0)");
+  ctx.fillStyle = g; ctx.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+}
+function setHint(t) { hintEl.textContent = t; }
+
+const vignette = ctx.createRadialGradient(W / 2, H * 0.45, 22, W / 2, H * 0.45, 195);
+vignette.addColorStop(0, "rgba(4,2,9,0)");
+vignette.addColorStop(0.58, "rgba(4,2,9,.42)");
+vignette.addColorStop(1, "rgba(4,2,9,.95)");
+
+// ---- Estado ----
+let state = "caminando";
+let scene = 1;          // 1 calle, 2 teléfono (chat), 3 reja del edificio, 4 teclado de cerca
+let lid = 1, stepBob = 0, sp = 0, sTarget = 0, steps = 0;
+let selected = 0;
+let typing = null, fullText = "", queue = [], qi = 0, onDone = null;
+let verdad = null, perro = false, intentos = 0, entrada = "", feedback = [], keyAnim = {}, ladridos = 0;
+let gateOpen = 0, shakeKey = 0, dogWag = 0, dogHappy = 0, conserjeLuz = 0;
+
+// ---- Audio ----
+let actx = null;
+function startAudio() {
+  if (actx) { if (actx.state === "suspended") actx.resume(); return; }
+  try {
+    actx = new (window.AudioContext || window.webkitAudioContext)();
+    const lp = actx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 520;
+    const g = actx.createGain(); g.gain.value = 0.07;
+    lp.connect(g); g.connect(actx.destination);
+    [55, 82.4, 110, 138.6].forEach(f => { const o = actx.createOscillator(); o.type = "sawtooth"; o.frequency.value = f; o.connect(lp); o.start(); });
+  } catch (e) { actx = null; }
+}
+function beep(freq = 320, dur = 0.04, vol = 0.06, type = "square") {
+  if (!actx) return;
+  try {
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = type; o.frequency.value = freq;
+    g.gain.setValueAtTime(vol, actx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime + dur);
+    o.connect(g); g.connect(actx.destination);
+    o.start(); o.stop(actx.currentTime + dur + 0.01);
+  } catch (e) {}
+}
+function noise(dur, type, freq, vol) {
+  if (!actx) return;
+  const n = Math.max(1, Math.floor(actx.sampleRate * dur));
+  const b = actx.createBuffer(1, n, actx.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 2);
+  const s = actx.createBufferSource(); s.buffer = b;
+  const f = actx.createBiquadFilter(); f.type = type; f.frequency.value = freq;
+  const g = actx.createGain(); g.gain.value = vol;
+  s.connect(f); f.connect(g); g.connect(actx.destination); s.start();
+}
+function footstep() { noise(0.09, "lowpass", 600, 0.6); }
+function vibrate() { for (let i = 0; i < 3; i++) setTimeout(() => noise(0.12, "lowpass", 180, 0.5), i * 180); }
+function msgSound(mia) { beep(mia ? 880 : 660, 0.06, 0.06, "sine"); setTimeout(() => beep(mia ? 1175 : 990, 0.08, 0.05, "sine"), 70); }
+function teclaSound() { beep(1046, 0.05, 0.05, "sine"); }
+function buzz() { beep(140, 0.35, 0.08, "square"); beep(147, 0.35, 0.05, "sawtooth"); }
+function ladrido() { beep(420, 0.08, 0.1, "sawtooth"); setTimeout(() => beep(360, 0.1, 0.1, "sawtooth"), 110); }
+function chicharra() { for (let i = 0; i < 6; i++) setTimeout(() => beep(90, 0.06, 0.12, "square"), i * 70); }
+
+// ---- Pensamientos ----
+function showThought(txt) {
+  clearInterval(typing);
+  fullText = txt; thoughtEl.textContent = "";
+  let i = 0;
+  typing = setInterval(() => {
+    i++;
+    thoughtEl.textContent = txt.slice(0, i);
+    const ch = txt[i - 1];
+    if (ch && ch !== " " && i % 2 === 0) beep(250 + (ch.charCodeAt(0) % 6) * 20, 0.03, 0.045);
+    if (i >= txt.length) { clearInterval(typing); typing = null; }
+  }, 26);
+}
+function startQueue(list, cb) {
+  queue = list; qi = 0; onDone = cb; state = "pensando";
+  setHint("ENTER / clic — continuar"); showThought(queue[0]);
+}
+function advanceQueue() {
+  if (typing) { clearInterval(typing); typing = null; thoughtEl.textContent = fullText; return; }
+  qi++;
+  if (qi < queue.length) showThought(queue[qi]);
+  else { thoughtEl.textContent = ""; setHint(""); const cb = onDone; onDone = null; if (cb) cb(); }
+}
+function animate(ms, fn, cb) {
+  const t0 = performance.now();
+  (function step(now) { const k = Math.min(1, (now - t0) / ms); fn(k); if (k < 1) requestAnimationFrame(step); else if (cb) cb(); })(t0);
+}
+function blinkTo(n, ms, cb) {
+  animate(ms, k => { lid = k < 0.5 ? 1 - k * 2 : (k - 0.5) * 2; if (k >= 0.5) scene = n; }, () => { lid = 1; if (cb) cb(); });
+}
+
+// ---- Escena 1: el pasaje donde vives (llovizna, casas bajas) ----
+const CASAS = [[0,60,46],[62,50,38],[114,44,50],[160,46,40],[208,52,44],[262,58,36]];
+function drawStreet(t) {
+  const hz = 92, cx = 160;
+  for (let i = 0; i < 5; i++) r(0, i * 19, W, 20, ["#07040f","#0a0618","#0d0820","#110a28","#150d2e"][i]);
+  glow(60, 20, 26, 0.16); r(54, 14, 12, 12, "#e8d9ff"); r(52, 16, 16, 8, "#e8d9ff");
+  // casas bajas con techos y ventanas
+  CASAS.forEach((b, i) => {
+    const top = hz - b[2];
+    poly([[b[0] - 2, top], [b[0] + b[1] / 2, top - 12], [b[0] + b[1] + 2, top]], "#120b22");
+    r(b[0], top, b[1], b[2], i % 2 ? "#1a1131" : "#160e2b");
+    r(b[0] + 6, top + 10, 10, 10, ((i * 7 + ((t / 3000) | 0)) % 4) ? "#1e1538" : "#8c6bd6");
+    r(b[0] + b[1] - 16, top + 10, 10, 10, i === 2 ? "#cdb6ff" : "#1e1538");
+    r(b[0] + b[1] / 2 - 5, top + b[2] - 16, 10, 16, "#0e0819");
+  });
+  // pasaje en perspectiva
+  for (let y = hz; y < H; y++) { const rw = (y - hz) * 1.6; r(0, y, W, 1, "#1b1230"); r(cx - rw, y, rw * 2, 1, "#120b1f"); }
+  for (let k = 0; k < 9; k++) {
+    const z = 1.2 + k * 1.0 - (sp * 2.5) % 1;
+    if (z < 0.4) continue;
+    const y = hz + 80 / z; r(0, y, W, 1, "#191030");
+  }
+  // charcos que reflejan la luz
+  ctx.globalAlpha = 0.25; r(120 - sp * 30, 150, 40, 3, "#8c6bd6"); r(200 + sp * 20, 138, 24, 2, "#8c6bd6"); ctx.globalAlpha = 1;
+  // farola
+  const fz = Math.max(0.7, 2.6 - sp * 2), fx = cx + 120 / fz, base = hz + 80 / fz, top = hz - 90 / fz;
+  r(fx, top, Math.max(1, 4 / fz), base - top, "#3a2d5c"); r(fx - 12 / fz, top, 14 / fz, Math.max(1, 3 / fz), "#4a3d6b");
+  glow(fx - 6 / fz, top + 2, 40 / fz, 0.22);
+  // llovizna
+  ctx.globalAlpha = 0.35;
+  for (let i = 0; i < 60; i++) {
+    const x = (i * 53 + t * 0.05) % W, y = (i * 29 + t * 0.25) % H;
+    r(x, y, 1, 4, "#9d7bd8");
+  }
+  ctx.globalAlpha = 1;
+}
+
+// ---- Escena 2: teléfono (el chat va en HTML encima) ----
+function drawPhoneBack(t) {
+  drawStreet(t);
+  ctx.globalAlpha = 0.65; r(0, 0, W, H, "#07040d"); ctx.globalAlpha = 1;
+  glow(160, 90, 110, 0.12);
+  // manos sujetando el teléfono a los lados
+  r(98, 120, 20, 60, SKIN); r(98, 120, 20, 2, "#a67fa8");
+  for (let i = 0; i < 3; i++) { r(108, 70 + i * 14, 10, 10, SKIN); }
+  r(202, 120, 20, 60, SKIN); r(202, 120, 20, 2, "#a67fa8");
+  for (let i = 0; i < 3; i++) { r(202, 70 + i * 14, 10, 10, SKIN); }
+}
+
+// ---- Escena 3: la reja del edificio (primera persona) ----
+function drawDog(x, y, s, t) {
+  const wag = Math.sin(t / (dogHappy ? 60 : 200)) * (dogHappy ? 4 : 2);
+  // cola
+  r(x + 22 * s, y + 6 * s - wag, 3 * s, 8 * s, "#8f6fa0");
+  // cuerpo sentado
+  r(x + 4 * s, y + 8 * s, 20 * s, 14 * s, "#8f6fa0"); r(x + 4 * s, y + 8 * s, 20 * s, 2 * s, "#a585b8");
+  r(x + 6 * s, y + 20 * s, 5 * s, 4 * s, "#7d5f94"); r(x + 17 * s, y + 20 * s, 5 * s, 4 * s, "#7d5f94");
+  // cabeza
+  r(x, y - 2 * s, 14 * s, 12 * s, "#a585b8");
+  r(x - 2 * s, y - 4 * s, 4 * s, 7 * s, "#5f4778"); r(x + 12 * s, y - 4 * s, 4 * s, 7 * s, "#5f4778");   // orejas
+  r(x + 3 * s, y + 2 * s, 2 * s, 2 * s, "#120924"); r(x + 9 * s, y + 2 * s, 2 * s, 2 * s, "#120924");
+  r(x + 5 * s, y + 6 * s, 4 * s, 2 * s, "#120924");   // nariz
+  // piruleta
+  r(x + 10 * s, y + 7 * s, 8 * s, 1 * s, "#e8d9ff");
+  ctx.fillStyle = "#c77dff"; ctx.beginPath(); ctx.arc(x + 20 * s, y + 7 * s, 3.5 * s, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#e8d9ff"; ctx.beginPath(); ctx.arc(x + 20 * s, y + 7 * s, 1.5 * s, 0, Math.PI * 2); ctx.fill();
+  if (dogHappy && ((t / 300) | 0) % 2) { r(x + 6 * s, y - 10 * s, 2 * s, 2 * s, "#ff9dff"); r(x + 9 * s, y - 13 * s, 2 * s, 2 * s, "#ff9dff"); }
+}
+function drawGate(t) {
+  // fachada del edificio
+  r(0, 0, W, H, "#1a1131");
+  for (let y = 0; y < 140; y += 8) for (let x = (y / 8) % 2 ? 0 : 10; x < W; x += 20) r(x, y, 19, 7, "#1e1438");   // ladrillos
+  // lobby iluminado detrás de la reja (puerta de vidrio, caseta del conserje)
+  r(70, 30, 180, 110, "#2a1b45");
+  r(78, 38, 164, 102, "#3b2a5e");
+  glow(160, 70, 90, 0.25);
+  r(170, 70, 60, 50, "#241539"); r(174, 74, 52, 22, conserjeLuz > 0.5 ? "#cdb6ff" : "#5a3a9a");   // caseta
+  if (conserjeLuz > 0.5) {   // el conserje se asoma
+    r(192, 78, 14, 14, "#a585b8"); r(190, 76, 18, 4, "#2a1b45"); r(195, 83, 2, 2, "#120924"); r(201, 83, 2, 2, "#120924");
+  }
+  r(90, 60, 50, 80, "#120924"); r(92, 62, 46, 76, "#4a3577");   // puerta de vidrio
+  ctx.globalAlpha = 0.2; r(96, 66, 6, 60, "#e8d9ff"); ctx.globalAlpha = 1;
+  r(78, 120, 164, 20, "#2a1b45");   // piso del hall
+  // reja de barrotes (se abre deslizándose)
+  const shift = gateOpen * 170;
+  ctx.save(); ctx.beginPath(); ctx.rect(60, 0, 198, H); ctx.clip();   // la reja se esconde dentro del muro al abrirse
+  r(60 + shift, 24, 200, 4, "#6b5b95");
+  for (let i = 0; i < 17; i++) {
+    const bx = 64 + i * 12 + shift;
+    r(bx, 24, 3, 120, "#6b5b95"); r(bx, 24, 1, 120, "#8f7fb8");
+    poly([[bx - 1, 24], [bx + 4, 24], [bx + 1.5, 18]], "#6b5b95");
+  }
+  r(60 + shift, 80, 200, 3, "#6b5b95"); r(60 + shift, 136, 200, 4, "#6b5b95");
+  ctx.restore();
+  // pilares y número del edificio
+  r(46, 14, 16, 140, "#2a1b45"); r(258, 14, 16, 140, "#2a1b45");
+  r(276, 20, 22, 12, "#0c0716"); ctx.font = "bold 8px 'Courier New', monospace"; ctx.textBaseline = "top";
+  ctx.fillStyle = "#c77dff"; ctx.fillText("2140", 278, 22);   // número del edificio (no es la clave)
+  // citófono con teclado en la pared derecha
+  r(280, 60, 26, 44, "#3b2a5e"); r(282, 62, 22, 8, "#0b0620");
+  for (let i = 0; i < 12; i++) r(284 + (i % 3) * 6, 74 + ((i / 3) | 0) * 7, 4, 4, "#6b5b95");
+  ctx.globalAlpha = 0.3 + 0.2 * Math.sin(t / 300); r(278, 58, 30, 48, "#c77dff"); ctx.globalAlpha = 1;
+  // vereda
+  r(0, 144, W, 36, "#150e27"); r(0, 144, W, 2, "#4a3577");
+  for (let x = 0; x < W; x += 26) r(x, 146, 1, 34, "#120b20");
+  // perro sentado junto a la reja
+  if (perroVisible) drawDog(perro ? 22 : 18, 134, 1.4, t);
+  // llovizna
+  ctx.globalAlpha = 0.3;
+  for (let i = 0; i < 50; i++) r((i * 53 + t * 0.05) % W, (i * 29 + t * 0.25) % H, 1, 4, "#9d7bd8");
+  ctx.globalAlpha = 1;
+}
+let perroVisible = false;
+
+// ---- Escena 4: el teclado del citófono de cerca ----
+const KEYS = ["1","2","3","4","5","6","7","8","9","*","0","#"];
+const GASTADAS = new Set(["1", "4", "0", "7"]);
+function keyRect(i) { const c = i % 3, row = (i / 3) | 0; return [118 + c * 30, 66 + row * 24, 24, 19]; }
+function drawKeypad(t) {
+  r(0, 0, W, H, "#1a1131");
+  for (let y = 0; y < H; y += 8) for (let x = (y / 8) % 2 ? 0 : 10; x < W; x += 20) r(x, y, 19, 7, "#1e1438");
+  const jx = shakeKey > 0.5 ? (Math.random() < 0.5 ? -1 : 1) * Math.round(shakeKey) : 0;
+  ctx.save(); ctx.translate(jx, 0);
+  // placa metálica
+  r(96, 8, 128, 168, "#120924"); r(98, 10, 124, 164, "#3b2a5e"); r(98, 10, 124, 3, "#6b5b95");
+  [[102, 14], [214, 14], [102, 166], [214, 166]].forEach(([x, y]) => r(x, y, 3, 3, "#8f7fb8"));   // tornillos
+  // parlante y cámara
+  for (let i = 0; i < 5; i++) r(140, 18 + i * 3, 40, 1, "#241539");
+  r(196, 18, 10, 10, "#0b0620"); r(199, 21, 4, 4, ((t / 600) | 0) % 2 ? "#c77dff" : "#4a3577");
+  // pantalla LCD
+  r(114, 36, 92, 22, "#0b0620"); r(116, 38, 88, 18, "#2a1046");
+  ctx.font = "bold 14px 'Courier New', monospace"; ctx.textBaseline = "top"; ctx.textAlign = "center";
+  const shown = entrada.padEnd(4, "_").split("").join(" ");
+  ctx.fillStyle = "#e8d9ff"; ctx.fillText(estadoLCD || shown, 160, 40);
+  ctx.textAlign = "left";
+  // luces de pista: ● = dígito correcto en su lugar, ○ = está pero en otro lugar
+  for (let i = 0; i < 4; i++) {
+    const f = feedback[i];
+    const lx = 226, ly = 38 + i * 10;
+    r(lx, ly, 8, 8, "#0b0620");
+    if (f === 2) { r(lx + 1, ly + 1, 6, 6, "#e8d9ff"); glow(lx + 4, ly + 4, 8, 0.4); }
+    else if (f === 1) { r(lx + 1, ly + 1, 6, 6, "#7a3cff"); r(lx + 3, ly + 3, 2, 2, "#0b0620"); }
+  }
+  // teclas (las gastadas brillan y tienen el número borrado)
+  KEYS.forEach((k, i) => {
+    const [x, y, w, h] = keyRect(i);
+    const press = keyAnim[k] > 0 ? 2 : 0;
+    r(x, y + 2, w, h, "#120924");
+    r(x, y + press, w, h - 1, GASTADAS.has(k) ? "#7a68a8" : "#54457a");
+    r(x, y + press, w, 2, "#8f7fb8");
+    if (GASTADAS.has(k)) { ctx.globalAlpha = 0.35; r(x + 4, y + 4 + press, w - 8, h - 9, "#e8d9ff"); ctx.globalAlpha = 1; }
+    ctx.font = "bold 10px 'Courier New', monospace"; ctx.textAlign = "center";
+    ctx.fillStyle = GASTADAS.has(k) ? "rgba(232,217,255,.45)" : "#e8d9ff";
+    ctx.fillText(k, x + w / 2, y + 4 + press);
+    ctx.textAlign = "left";
+  });
+  ctx.restore();
+  // ayudas laterales
+  ctx.font = "7px 'Courier New', monospace"; ctx.fillStyle = "#9d7bd8";
+  ctx.fillText("Intentos: " + intentos, 236, 90);
+  ctx.fillText("● lugar correcto", 236, 102); ctx.fillText("○ está, otro lugar", 236, 112);
+  if (verdad === false) { ctx.fillStyle = "#c77dff"; ctx.fillText("DDMM: cumple", 236, 128); ctx.fillText("de la mamá", 236, 137); }
+  // tu mano con el dedo listo
+  r(250, 150, 40, 30, SKIN); r(256, 140, 8, 12, SKIN); r(250, 150, 40, 2, "#a67fa8");
+  if (perro) drawDog(28, 132, 1.6, t);
+}
+let estadoLCD = "";
+
+function draw(t) {
+  stepBob *= 0.85; sp += (sTarget - sp) * 0.08; shakeKey *= 0.85;
+  for (const k in keyAnim) keyAnim[k]--;
+  r(0, 0, W, H, "#0c0716");
+  const sx = Math.round(Math.sin(t / 1300)), sy = Math.round(Math.sin(t / 900));
+  ctx.save(); ctx.translate(scene === 4 ? 0 : sx, (scene === 4 ? 0 : sy) + Math.round(stepBob));
+  if (scene === 1) drawStreet(t);
+  else if (scene === 2) drawPhoneBack(t);
+  else if (scene === 3) drawGate(t);
+  else drawKeypad(t);
+  ctx.restore();
+  ctx.globalAlpha = 0.05 + Math.sin(t / 1500) * 0.025; r(0, 0, W, H, "#7a3cff"); ctx.globalAlpha = 1;
+  ctx.fillStyle = vignette; ctx.fillRect(0, 0, W, H);
+  if (lid < 1) { const h = Math.ceil((H / 2) * (1 - lid)); r(0, 0, W, h, "#000"); r(0, H - h, W, h, "#000"); }
+}
+
+// ---- Interpretar lo que escribe el jugador ----
+function norm(s) { return s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9ñ<3 ]/g, " "); }
+function tiene(txt, palabras) { const n = " " + norm(txt) + " "; return palabras.some(p => n.includes(" " + p) ); }
+const VERDAD = ["morad", "purpur", "violet", "lila", "cipro", "pastilla", "remedio", "antibiot", "mal ", "mareo", "mareado", "pelea", "pele", "asalt", "pastero", "raro", "infecc", "hospital", "sangr", "ayuda", "verdad", "todo se ve"];
+const MENTIRA = ["bien", "nada", "normal", "tranqui", "ok", "joya", "perfecto", "excelente", "piola", "relajado", "filete"];
+
+// ---- Chat con la mamá ----
+let chatPaso = 0, reintento = false;
+function burbuja(txt, quien) {
+  const d = document.createElement("div");
+  d.className = "b " + quien; d.textContent = txt;
+  msgsEl.appendChild(d); msgsEl.scrollTop = msgsEl.scrollHeight;
+  msgSound(quien === "yo");
+  return d;
+}
+function mamaDice(lineas, despues) {
+  chatIn.disabled = true;
+  let i = 0;
+  (function sig() {
+    if (i >= lineas.length) { if (despues) despues(); return; }
+    estadoEl.textContent = "escribiendo…";
+    const tip = document.createElement("div"); tip.className = "b mama typing"; tip.textContent = "…";
+    msgsEl.appendChild(tip); msgsEl.scrollTop = msgsEl.scrollHeight;
+    setTimeout(() => {
+      tip.remove(); estadoEl.textContent = "en línea";
+      burbuja(lineas[i++], "mama");
+      setTimeout(sig, 450);
+    }, 700 + lineas[i].length * 18);
+  })();
+}
+function pedirRespuesta() {
+  chatIn.disabled = false; chatIn.value = ""; chatIn.focus();
+  setHint("Escribe tu respuesta y presiona ENTER");
+}
+function abrirChat() {
+  state = "chat"; scene = 2;
+  chatEl.style.display = "flex";
+  mamaDice(["Hijo, ¿ya saliste del hospital?", "Me llamaron de allá 😟"], pedirRespuesta);
+}
+chatForm.addEventListener("submit", e => {
+  e.preventDefault();
+  const txt = chatIn.value.trim();
+  if (!txt || chatIn.disabled) return;
+  burbuja(txt, "yo");
+  chatIn.disabled = true; setHint("");
+  responder(txt);
+});
+function responder(txt) {
+  if (chatPaso === 0) {
+    chatPaso = 1;
+    const resp = tiene(txt, ["no", "nop", "nel"]) ? "¿Cómo que no? Si me dijeron que te diste de alta solo 🙄"
+               : tiene(txt, ["si", "sip", "ya", "sali", "obvio", "claro"]) ? "Ya, menos mal."
+               : "Ya…";
+    mamaDice([resp, "¿Y cómo te sientes? ¿Te dieron algo?"], pedirRespuesta);
+  } else if (chatPaso === 1) {
+    const esVerdad = tiene(txt, VERDAD), esMentira = tiene(txt, MENTIRA);
+    if (!esVerdad && !esMentira && !reintento) {
+      reintento = true;
+      mamaDice(["¿Ah? Escribe bien, hijo 😅", "¿Cómo estás?"], pedirRespuesta);
+      return;
+    }
+    verdad = esVerdad;
+    try { localStorage.setItem("pa.cap4.verdad", verdad ? "1" : "0"); } catch (e) {}
+    chatPaso = 2;
+    if (verdad) {
+      mamaDice([
+        "¡¿Qué?! 😱",
+        "Eso le pasa a algunos con el ciprofloxacino, me lo dijo tu tía.",
+        "Tómate la pastilla con agua y te acuestas altiro.",
+        "Ah, y el código de la reja es 1407. Bórralo después 🤫",
+        "Te quiero. Avísame cuando llegues ❤️"
+      ], pedirRespuesta);
+    } else {
+      mamaDice([
+        "Ya, qué bueno mi niño 😊",
+        "Acuérdate que el código de la reja es el de siempre:",
+        "el día y el mes de mi cumpleaños 🎂",
+        "No se te habrá olvidado, ¿cierto? 🙂",
+        "Te quiero. Avísame cuando llegues ❤️"
+      ], pedirRespuesta);
+    }
+  } else {
+    chatPaso = 3;
+    const cariño = tiene(txt, ["te quiero", "yo igual", "igual", "tb", "tambien", "<3", "besos", "beso", "ya"]);
+    setTimeout(() => {
+      chatEl.style.display = "none";
+      startQueue(cariño
+        ? ["Guardas el teléfono. Por un segundo, todo se ve un poco menos morado."]
+        : ["Guardas el teléfono sin pensarlo mucho."].concat(verdad === false ? ["…¿Cuándo era su cumpleaños?"] : []), llegarReja);
+    }, 900);
+  }
+}
+
+// ---- Reja, perro, teclado y conserje ----
+function llegarReja() {
+  blinkTo(3, 900, () => {
+    perroVisible = true;
+    startQueue(["Llegas a la reja de tu edificio.", "Hay un perro sentado al lado. Te suena de algún lado… ¿la foto del teléfono?"], () => {
+      state = "eleccion"; selected = 0; pintarEleccion();
+      choicesEl.style.display = "block";
+      setHint("W/S o ↑/↓ — elegir   •   ENTER — confirmar");
+    });
+  });
+}
+function pintarEleccion() { optEls.forEach((el, i) => el.classList.toggle("sel", i === selected)); }
+function confirmarEleccion(i) {
+  if (state !== "eleccion") return;
+  choicesEl.style.display = "none";
+  perro = i === 0;
+  try { localStorage.setItem("pa.cap4.perro", perro ? "1" : "0"); } catch (e) {}
+  if (perro) {
+    dogHappy = 1; ladrido();
+    startQueue(["Le das un poco de agua en la mano. Mueve la cola como loco.", "Te queda media botella. Alcanza para la pastilla… creo."], irTeclado);
+  } else {
+    startQueue(["Le haces cariño en la cabeza. El agua es para la pastilla.", "El perro se queda mirándote. Se va lento."], () => { perroVisible = false; irTeclado(); });
+  }
+}
+function irTeclado() {
+  blinkTo(4, 700, () => {
+    state = "teclado";
+    entrada = ""; estadoLCD = "";
+    setHint("Escribe el código con los números • ENTER probar • BORRAR corregir");
+    if (verdad) showThought("1… 4… 0… 7. Eso dijo la mamá.");
+    else showThought("Cuatro teclas están más gastadas que las otras.");
+  });
+}
+function teclear(k) {
+  if (state !== "teclado") return;
+  if (/^[0-9]$/.test(k) && entrada.length < 4) { entrada += k; keyAnim[k] = 6; teclaSound(); estadoLCD = ""; }
+  else if (k === "borrar") { entrada = entrada.slice(0, -1); teclaSound(); }
+  else if (k === "ok" && entrada.length === 4) probarCodigo();
+}
+function probarCodigo() {
+  intentos++;
+  if (entrada === CODIGO) {
+    state = "abriendo"; estadoLCD = "ABIERTO"; feedback = [2, 2, 2, 2];
+    beep(880, 0.1, 0.08, "sine"); setTimeout(() => beep(1320, 0.2, 0.08, "sine"), 120);
+    setHint("");
+    setTimeout(abrirReja, 800);
+    return;
+  }
+  // Mastermind: cuántos dígitos están bien puestos y cuántos están pero en otro lugar
+  let bien = 0, cerca = 0;
+  const restC = [], restE = [];
+  for (let i = 0; i < 4; i++) { if (entrada[i] === CODIGO[i]) bien++; else { restC.push(CODIGO[i]); restE.push(entrada[i]); } }
+  restE.forEach(d => { const j = restC.indexOf(d); if (j >= 0) { cerca++; restC.splice(j, 1); } });
+  feedback = Array(bien).fill(2).concat(Array(cerca).fill(1));
+  buzz(); shakeKey = 4; estadoLCD = "ERROR";
+  const tentativa = entrada; entrada = "";
+  setTimeout(() => { if (state === "teclado") estadoLCD = ""; }, 900);
+  if (tentativa === "1704") showThought("¿17 de abril? No… ese es el cumpleaños del tío.");
+  else if (bien + cerca === 4) showThought("Son los números correctos, pero en otro orden.");
+  // con el perro, a los 3 errores ladra y despierta al conserje; sin él, recién a los 5
+  if (intentos >= (perro ? 3 : 5)) {
+    state = "esperando";
+    setTimeout(() => {
+      if (perro) { ladrido(); setTimeout(ladrido, 300); setTimeout(ladrido, 650); showThought("¡El perro empieza a ladrar!"); }
+      else showThought("La luz de la caseta se prende.");
+      setTimeout(llegaConserje, 1400);
+    }, 600);
+  }
+}
+function llegaConserje() {
+  blinkTo(3, 600, () => {
+    conserjeLuz = 1;
+    state = "conserje";
+    conserjeEl.style.display = "block";
+    conserjeTxt.textContent = "Conserje: «¿Y usted? ¿A qué departamento va?»";
+    conserjeIn.value = ""; conserjeIn.focus();
+    setHint("Escribe tu respuesta y presiona ENTER");
+  });
+}
+conserjeForm.addEventListener("submit", e => {
+  e.preventDefault();
+  const txt = conserjeIn.value.trim();
+  if (!txt) return;
+  conserjeEl.style.display = "none";
+  const conNumero = /\d/.test(txt);
+  startQueue([
+    conNumero ? `Conserje: «¿Al ${txt.match(/\d+/)[0]}? Ah, el cabro del ${txt.match(/\d+/)[0]}. Pase nomás.»` : "Conserje: «¿Ah? Ya, pase igual. Se ve medio morado, joven.»",
+    perro ? "Conserje: «Y llévese al perro, que me despertó.»" : "Conserje: «La clave es el cumpleaños de su mamá, ¿cómo no se va a acordar?»"
+  ], abrirReja);
+});
+function abrirReja() {
+  state = "abriendo"; setHint(""); thoughtEl.textContent = "";
+  if (scene !== 3) { blinkTo(3, 500, abrirReja); return; }
+  chicharra();
+  animate(1600, k => { gateOpen = k * k * (3 - 2 * k); }, () => {
+    footstep(); setTimeout(footstep, 350);
+    startQueue([
+      "La reja se abre con un chirrido.",
+      perro ? "El perro entra contigo, como si viviera aquí." : "Subes la escalera solo, con tu sombra morada.",
+      "Por fin. Casa."
+    ], () => animate(1400, k => { lid = 1 - k; }, () => { if (NEXT_URL) location.href = NEXT_URL; }));
+  });
+}
+
+// ---- Flujo inicial: caminar por el pasaje ----
+function caminar() {
+  steps++; sTarget = steps / 3; stepBob = 3; footstep();
+  if (steps === 1) showThought("Ya casi. Mi pasaje.");
+  if (steps === 2) showThought("Está lloviznando. Hasta la lluvia es morada.");
+  if (steps >= 3) {
+    state = "vibra"; setHint(""); thoughtEl.textContent = "";
+    vibrate();
+    setTimeout(() => startQueue(["El teléfono vibra. Es la mamá."], abrirChat), 700);
+  }
+}
+
+// ---- Entradas ----
+addEventListener("keydown", e => {
+  startAudio();
+  if (document.activeElement === chatIn || document.activeElement === conserjeIn) return;   // escribiendo en el chat
+  if (e.repeat) return;
+  if (state === "teclado") {
+    if (/^[0-9]$/.test(e.key)) { teclear(e.key); return; }
+    if (e.key === "Backspace") { e.preventDefault(); teclear("borrar"); return; }
+    if (e.key === "Enter") { e.preventDefault(); teclear("ok"); return; }
+    return;
+  }
+  if (state === "eleccion") {
+    if (["ArrowUp", "KeyW", "ArrowDown", "KeyS"].includes(e.code)) { e.preventDefault(); selected = 1 - selected; pintarEleccion(); beep(340, 0.04, 0.06); return; }
+    if (e.code === "Enter" || e.code === "Space") { e.preventDefault(); confirmarEleccion(selected); return; }
+  }
+  if (e.code === "Space" || e.code === "Enter") {
+    e.preventDefault();
+    if (state === "pensando") advanceQueue();
+    else if (state === "caminando") caminar();
+  }
+});
+optEls.forEach((el, i) => el.addEventListener("pointerdown", ev => { ev.stopPropagation(); selected = i; pintarEleccion(); confirmarEleccion(i); }));
+// clic en las teclas del citófono
+cv.addEventListener("pointerdown", ev => {
+  startAudio();
+  if (state === "teclado") {
+    const b = cv.getBoundingClientRect();
+    const x = (ev.clientX - b.left) * W / b.width, y = (ev.clientY - b.top) * H / b.height;
+    KEYS.forEach((k, i) => {
+      const [kx, ky, kw, kh] = keyRect(i);
+      if (x >= kx && x <= kx + kw && y >= ky && y <= ky + kh) {
+        if (k === "*") teclear("borrar"); else if (k === "#") teclear("ok"); else teclear(k);
+      }
+    });
+    return;
+  }
+  if (state === "pensando") advanceQueue();
+  else if (state === "caminando") caminar();
+});
+[chatEl, conserjeEl].forEach(el => el.addEventListener("pointerdown", ev => ev.stopPropagation()));
+
+setHint("ESPACIO — caminar");
+function loop(t) { draw(t); requestAnimationFrame(loop); }
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

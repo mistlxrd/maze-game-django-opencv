@@ -25,7 +25,7 @@ SECRET_KEY = 'django-insecure-s-_jdcpl8$y76eevra9-e74_t+rax3*4vvid99fb7z#=sjhp$4
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
 
-ALLOWED_HOSTS = []
+ALLOWED_HOSTS = ['localhost', '127.0.0.1', '0.0.0.0', '[::1]']
 
 
 # Application definition
@@ -60,8 +60,10 @@ WSGI_APPLICATION = 'juego.wsgi.application'
 
 import dj_database_url
 
+# Docker Compose pasa DATABASE_URL (host "db"). Sin Docker se usa PostgreSQL local en localhost,
+# así no hay que editar este archivo según el sistema operativo.
 DATABASES = {
-    'default': dj_database_url.config(default=f"postgres://alumno:ldp@db:5432/postgres")
+    'default': dj_database_url.config(default="postgres://alumno:ldp@localhost:5432/postgres")
 }
 
 
