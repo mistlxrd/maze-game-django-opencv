@@ -40,7 +40,7 @@ Los choques se resuelven como rectángulos con min/max: si el personaje se va a 
 | `backend/templates/inicio.html` | pantalla de título |
 | `backend/templates/profe_revisando.html` | la escena del Profe |
 | `backend/templates/capitulo_N.html` | cada capítulo (canvas 320x180 pixel art) |
-| `poblar_personajes.py` | carga F y el Profe en la base de datos |
+| `poblar_personajes.py` | carga los personajes (F, el Profe y "?") en la base de datos; para sumar más, agregar una línea a `PERSONAJES` |
 
 ## Tecnologías
 

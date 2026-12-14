@@ -1,7 +1,7 @@
 from django.shortcuts import render, get_object_or_404, redirect
 from backend.models import Personaje, PersonajeSeleccionado, Pared
 from django.http import HttpResponse, JsonResponse
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_GET, require_POST
 from backend.generar_imagen.Jugador import Jugador
 from backend.generar_imagen.Laberinto import Laberinto, CELDA_W, CELDA_H, COLS, FILAS
 from backend.generar_imagen import Tesoro
@@ -106,23 +106,20 @@ def seleccion_personaje(request):
     if ps and ps.laberinto_completado:
         nuevo_laberinto(ps)
 
-    personajes_db = Personaje.objects.order_by("id")
-    
-    personajes = []
-    
-    for p in personajes_db:
-        foo = {
-            "id": p.id,
-            "nombre": p.nombre,
-            "imagen_url": url_imagen(p)
-        }
-        
-        personajes.append(foo)
-        
-    return render(request, "seleccion_personaje.html", {
+    # Los personajes no van en el contexto: el template los pide con fetch a /api/personajes
+    return render(request, "seleccion_personaje.html")
+
+@require_GET
+def listar_personajes(request):
+    ps = PersonajeSeleccionado.objects.first()
+    personajes = [
+        {"id": p.id, "nombre": p.nombre, "imagen_url": url_imagen(p)}
+        for p in Personaje.objects.order_by("id")
+    ]
+    return JsonResponse({
         "personajes": personajes,
-        # El carrusel parte mostrando al personaje elegido actualmente
-        "seleccionado_id": ps.seleccionado.id if ps else None,
+        # La pantalla parte mostrando al personaje elegido actualmente
+        "seleccionado_id": ps.seleccionado_id if ps else None,
     })
 
 @require_POST
