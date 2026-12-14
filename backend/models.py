@@ -2,7 +2,8 @@ from django.db import models
 
 # Create your models here.
 class Personaje(models.Model):
-    nombre = models.CharField(max_length=50)
+    # Cada personaje se identifica por su id (automático) y por su nombre, que no se puede repetir
+    nombre = models.CharField(max_length=50, unique=True)
     x = models.IntegerField(default=50)
     y = models.IntegerField(default=50)
     velocidad = models.IntegerField(default=15)

@@ -10,12 +10,14 @@ from backend.models import Personaje, PersonajeSeleccionado
 
 BASE_DIR = Path(__file__).resolve().parent
 
+# Para agregar más personajes: dejar la imagen en static/ y sumar una línea aquí
 PERSONAJES = {
     "F": "f_pixel.png",
     "Profe": "profe_pixel.png",
+    "?": "interrogacion_pixel.png",
 }
 
-# Dejar solo los 2 personajes activos (F y Profe)
+# Dejar solo los personajes de la lista
 Personaje.objects.exclude(nombre__in=PERSONAJES.keys()).delete()
 
 for nombre, archivo in PERSONAJES.items():

@@ -5,7 +5,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Purple Adventure – Selección</title>
-    <link rel="stylesheet" href="{% static 'css/style.css' %}?v=3">
+    <link rel="stylesheet" href="{% static 'css/style.css' %}?v=4">
 </head>
 <body>
 <div class="pa-screen">
@@ -13,15 +13,7 @@
     <p class="pa-subtitle">Elige tu personaje</p>
 
     <div class="duel-grid" id="duel-grid">
-        {% for p in personajes %}
-        <div class="duel-card" data-id="{{ p.id }}" data-nombre="{{ p.nombre }}" data-index="{{ forloop.counter0 }}">
-            <img class="personaje-pixel" src="{{ p.imagen_url }}" alt="{{ p.nombre }}">
-            <h3 class="personaje-nombre">{{ p.nombre }}</h3>
-            <p class="personaje-rol">
-                {% if p.nombre == "Profe" %}Revisor de tareas{% else %}Sujeto de prueba{% endif %}
-            </p>
-        </div>
-        {% endfor %}
+        <p class="pa-subtitle">Cargando personajes...</p>
     </div>
 
     <div class="pa-actions">
@@ -31,55 +23,151 @@
     <p class="pa-hint">&larr; &rarr; o A / D para elegir &bull; ENTER para entrar</p>
 </div>
 
+<!-- Escena del personaje "?": tapa la pantalla y devuelve al jugador a F -->
+<div class="intruso" id="intruso" hidden>
+    <img class="intruso-img" id="intruso-img" alt="">
+    <p class="intruso-texto" id="intruso-texto" aria-live="polite"></p>
+</div>
+
 <div class="vignette"></div>
 <div class="scanlines"></div>
 
-{{ personajes|json_script:"datos-personajes" }}
-{{ seleccionado_id|json_script:"datos-seleccionado" }}
-
 <script>
-    const personajes = JSON.parse(document.getElementById("datos-personajes").textContent);
-    const seleccionadoId = JSON.parse(document.getElementById("datos-seleccionado").textContent);
+    const URL_PERSONAJES = "{% url 'listar_personajes' %}";
     const URL_SELECCIONAR = "{% url 'seleccionar_personaje' 0 %}".replace(/0$/, "");
     const URL_TABLERO = "{% url 'tablero' %}";
     const URL_PROFE = "{% url 'profe_revisando' %}";
 
-    const cards = Array.from(document.querySelectorAll(".duel-card"));
-    let indice = Math.max(0, personajes.findIndex((p) => p.id === seleccionadoId));
+    const ROLES = { "Profe": "Revisor de tareas", "?": "???" };
+
+    const grid = document.getElementById("duel-grid");
+    let personajes = [];
+    let cards = [];
+    let indice = 0;
+    let ocupado = false;   // true mientras se entra al juego: ignora teclas y clics repetidos
+
+    function mostrarMensaje(texto) {
+        const p = document.createElement("p");
+        p.className = "pa-subtitle";
+        p.textContent = texto;
+        grid.replaceChildren(p);
+    }
+
+    // Arma la tarjeta de un personaje con los datos que entregó el servidor
+    function crearCard(personaje, i) {
+        const card = document.createElement("div");
+        card.className = "duel-card";
+
+        const img = document.createElement("img");
+        img.className = "personaje-pixel";
+        img.src = personaje.imagen_url;
+        img.alt = personaje.nombre;
+
+        const nombre = document.createElement("h3");
+        nombre.className = "personaje-nombre";
+        nombre.textContent = personaje.nombre;
+
+        const rol = document.createElement("p");
+        rol.className = "personaje-rol";
+        rol.textContent = ROLES[personaje.nombre] ?? "Sujeto de prueba";
+
+        card.append(img, nombre, rol);
+        card.addEventListener("click", () => {
+            if (ocupado) return;
+            indice = i;
+            mostrar();
+        });
+        card.addEventListener("dblclick", entrar);
+        return card;
+    }
+
+    // GET: pide al servidor todos los personajes disponibles y los dibuja
+    async function cargarPersonajes() {
+        try {
+            const res = await fetch(URL_PERSONAJES);
+            if (!res.ok) throw new Error("HTTP " + res.status);
+            const datos = await res.json();
+            if (!datos.personajes.length) {
+                mostrarMensaje("No hay personajes. Ejecuta poblar_personajes.py");
+                return;
+            }
+            personajes = datos.personajes;
+            indice = Math.max(0, personajes.findIndex((p) => p.id === datos.seleccionado_id));
+            cards = personajes.map(crearCard);
+            grid.replaceChildren(...cards);
+            mostrar();
+        } catch (error) {
+            console.error(error);
+            mostrarMensaje("No se pudieron cargar los personajes. Recarga la página.");
+        }
+    }
 
     function mostrar() {
         cards.forEach((card, i) => card.classList.toggle("activo", i === indice));
     }
 
     function mover(paso) {
-        if (!personajes.length) return;
+        if (!personajes.length || ocupado) return;
         indice = (indice + paso + personajes.length) % personajes.length;
         mostrar();
     }
 
+    // POST: avisa al servidor qué personaje eligió el usuario (el id va en la URL)
+    async function seleccionar(personaje) {
+        const res = await fetch(URL_SELECCIONAR + personaje.id, {
+            method: "POST",
+            headers: { "X-CSRFToken": "{{ csrf_token }}" },
+        });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        location.href = URL_TABLERO;
+    }
+
+    const esperar = (ms) => new Promise((listo) => setTimeout(listo, ms));
+
+    // Escribe la frase letra a letra
+    async function escribir(texto) {
+        const el = document.getElementById("intruso-texto");
+        for (let i = 1; i <= texto.length; i++) {
+            el.textContent = texto.slice(0, i);
+            await esperar(55);
+        }
+    }
+
+    // "?" no es jugable: avisa que no debería estar aquí y manda al jugador de vuelta con F
+    async function escenaIntruso(intruso) {
+        const f = personajes.find((p) => p.nombre === "F");
+        const img = document.getElementById("intruso-img");
+        img.src = intruso.imagen_url;
+        document.getElementById("intruso-texto").textContent = "";
+        document.getElementById("intruso").hidden = false;
+        await esperar(700);
+        await escribir("Esto no debería estar aquí.");
+        await esperar(1300);
+        img.src = f.imagen_url;
+        await escribir("Vuelve a ser F.");
+        await esperar(1000);
+        await seleccionar(f);
+    }
+
     async function entrar() {
         const actual = personajes[indice];
-        if (!actual) return;
+        if (!actual || ocupado) return;
 
         if (actual.nombre.toLowerCase() === "profe") {
             location.href = URL_PROFE;
             return;
         }
 
-        const res = await fetch(URL_SELECCIONAR + actual.id, {
-            method: "POST",
-            headers: { "X-CSRFToken": "{{ csrf_token }}" },
-        });
-        if (res.ok) location.href = URL_TABLERO;
+        ocupado = true;
+        try {
+            if (actual.nombre === "?") await escenaIntruso(actual);
+            else await seleccionar(actual);
+        } catch (error) {
+            console.error(error);
+            document.getElementById("intruso").hidden = true;
+            ocupado = false;
+        }
     }
-
-    cards.forEach((card, i) => {
-        card.addEventListener("click", () => {
-            indice = i;
-            mostrar();
-        });
-        card.addEventListener("dblclick", entrar);
-    });
 
     document.getElementById("ir-tablero").addEventListener("click", entrar);
 
@@ -90,7 +178,10 @@
         else if (tecla === "enter") entrar();
     });
 
-    if (personajes.length) mostrar();
+    // Si se vuelve con el botón "atrás", el navegador puede restaurar la escena a medias
+    window.addEventListener("pageshow", (e) => { if (e.persisted) location.reload(); });
+
+    cargarPersonajes();
 </script>
 </body>
 </html>

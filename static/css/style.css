@@ -69,7 +69,7 @@ html, body {
     color: var(--text-muted);
 }
 
-/* Selector de 2 personajes lado a lado */
+/* Selector de personajes lado a lado */
 .duel-grid {
     display: flex;
     flex-wrap: wrap;
@@ -196,6 +196,50 @@ html, body {
 
 @keyframes pa-blink {
     50% { opacity: 0.35; }
+}
+
+/* Escena del personaje "?" */
+.intruso {
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 28px;
+    padding: 24px;
+    background: var(--bg-void);
+    text-align: center;
+}
+
+.intruso[hidden] {
+    display: none;
+}
+
+.intruso-img {
+    width: 192px;
+    height: 192px;
+    image-rendering: pixelated;
+    animation: intruso-glitch 0.9s steps(1) infinite;
+}
+
+.intruso-texto {
+    margin: 0;
+    min-height: 1.5em;
+    font-size: clamp(1rem, 2.6vw, 1.6rem);
+    text-shadow: 2px 2px 0 var(--shadow-purple);
+}
+
+@keyframes intruso-glitch {
+    0%, 100% { transform: none; opacity: 1; }
+    62% { transform: translateX(-8px) skewX(8deg); opacity: 0.7; }
+    68% { transform: translateX(6px); opacity: 1; }
+    74% { transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .intruso-img { animation: none; }
 }
 
 /* Tablero del laberinto */
